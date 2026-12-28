@@ -3155,7 +3155,7 @@ write has no way in. The output is made of constants, of numbers read from one f
 the codecs, and `CleanMp4` writes: the movie first, then the samples in the order they had.
 
 - **Kept:** one video track (H.264 or HEVC) and at most one of sound (AAC): every sample byte for byte, times, edit lists, sync samples, rotation, size, pixel shape,
-  colour by number, HDR10 and Dolby Vision boxes, and the light around an iPhone's camera.
+  colour by number, where the colour samples lie, HDR10 and Dolby Vision boxes, and the light around an iPhone's camera.
 - **Not carried over:** everything else in the movie, its tracks and around them: `udta`, `meta`, `uuid`, XMP, padding, a trailer, other
   tracks, bytes of the media data that no kept track refers to, times of creation, names of handlers and encoders, the language, sample groups and
   dependency hints. A 360° video loses the `uuid` box that says so, and shows flat.
