@@ -104,6 +104,9 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
 
     fun postStream(query: PostStreamQuery): String = nexus("v1/stream/posts", query.queryItems)
 
+    /** The ids of the page [postStream] answers with, and where Nexus has the last of them ([NexusPostKeys]). */
+    fun postKeys(query: PostStreamQuery): String = nexus("v1/stream/posts/keys", query.queryItems)
+
     val postsByIds: String get() = nexus("v1/stream/posts/by_ids")
 
     val usersByIds: String get() = nexus("v1/stream/users/by_ids")
@@ -123,8 +126,8 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
     fun userDetails(pubky: String): String = nexus("v1/user/$pubky/details")
 
     /**
-     * [pubky]'s notifications, newest first; [start] is the newest `timestamp` to return (inclusive), as web's `userApi.notifications` pages.
-     * iOS pages by `end`, which is the oldest to return: Nexus answers that with the first page again.
+     * [pubky]'s notifications, newest first; [start] is the newest `timestamp` to return (inclusive), as web's `userApi.notifications` and iOS page.
+     * `end` would be the oldest to return: Nexus answers that with the first page again.
      */
     fun notifications(pubky: String, limit: Int, start: Long? = null): String =
         nexus("v1/user/$pubky/notifications", listOfNotNull("limit" to limit.toString(), start?.let { "start" to it.toString() }))

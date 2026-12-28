@@ -3,9 +3,11 @@ package app.pubky.compose
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -23,6 +25,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollAction
@@ -39,6 +42,7 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.then
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
@@ -58,6 +62,8 @@ import app.pubky.attachments.TestProvider
 import app.pubky.debug.SyntheticNexus
 import app.pubky.nexus.TimelinePost
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
+import app.pubky.ui.tapInPlace
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
@@ -138,15 +144,51 @@ class ComposerScreenTest {
         show(ComposerRig())
         node(TestTags.COMPOSER_TEXT).performTextInput("Hello #world")
         waitFor { exists(TestTags.composerDerivedTag("world")) }
-        node(TestTags.COMPOSER_TAG_FIELD).performScrollTo().performClick()
+        compose.tapInPlace(TestTags.COMPOSER_TAG_FIELD, scrollTo = true)
         node(TestTags.COMPOSER_TAG_FIELD).performTextInput("Art, x")
         node(TestTags.COMPOSER_TAG_FIELD).performImeAction()
         waitFor { exists(TestTags.composerTag("artx")) }
         node(TestTags.COMPOSER_TEXT).assertIsFocused()
         assertEquals("", node(TestTags.COMPOSER_TAG_FIELD).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
-        node(TestTags.composerTag("artx")).performScrollTo().performClick()
+        compose.tapInPlace(TestTags.composerTag("artx"), scrollTo = true)
         waitFor { !exists(TestTags.composerTag("artx")) }
         assertTrue(exists(TestTags.composerDerivedTag("world")))
+    }
+
+    /** They look 32 dp high, and Compose would by itself take a tap between two rows for the nearer tag. */
+    @Test
+    fun anAddedTagIsLargeEnoughToTouchAndATapBetweenTwoRowsRemovesNothing() {
+        rig = ComposerRig()
+        compose.setContent {
+            rig.Around {
+                DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp))) {
+                    WithoutDeviceKeyboard { ComposerContent(rig.model, ComposerPickers({}, {}), cancel = {}) }
+                }
+            }
+        }
+        waitFor { exists(TestTags.COMPOSER_TEXT) }
+        // Neither leaves room for the other beside it.
+        val labels = listOf("a-long-first-label", "a-long-other-label")
+        compose.runOnUiThread {
+            for (label in labels) {
+                rig.model.tagDraft = label
+                rig.model.addTag()
+            }
+        }
+        waitFor { labels.all { exists(TestTags.composerTag(it)) } }
+        val (upper, lower) = labels.map { TestTags.composerTag(it) }
+        node(lower).performScrollTo()
+        compose.waitForIdle()
+        for (tag in listOf(upper, lower)) node(tag).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        val gap = node(lower).fetchSemanticsNode().boundsInRoot.top - node(upper).fetchSemanticsNode().boundsInRoot.bottom
+        assertTrue("$gap px between the rows", gap >= 2f)
+        node(upper).performTouchInput { click(Offset(centerX, height + gap / 2)) }
+        compose.waitForIdle()
+        assertEquals(labels, compose.runOnIdle { rig.model.explicitTags })
+        // Above what is drawn of it.
+        node(lower).performTouchInput { click(Offset(centerX, 2.dp.toPx())) }
+        waitFor { !exists(lower) }
+        assertEquals(labels.take(1), compose.runOnIdle { rig.model.explicitTags })
     }
 
     @Test
@@ -576,7 +618,7 @@ class ComposerScreenTest {
 
     private fun assertCovered(preview: String, answering: (TimelinePost) -> ComposeContext) {
         val moderated = SyntheticNexus.compositeId(SyntheticNexus.GIL, SyntheticNexus.MODERATED_MEDIA)
-        show(ComposerRig { answering(post(moderated)) })
+        show(ComposerRig { answering(post(moderated)) }, hasKeyboard = false)
         val said = described(preview)
         assertTrue(said, string(R.string.post_moderated) in said && SyntheticNexus.HIDDEN_TEXT !in said)
         // The author's picture has been asked for, so the post's would have been by now.
@@ -595,7 +637,8 @@ class ComposerScreenTest {
 
     private fun pressBack() = InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
 
-    private fun show(shown: ComposerRig, size: DeviceConfigurationOverride? = null, hasOwnInsets: Boolean = false) {
+    /** Without the device's keyboard when it [hasOwnInsets]: while the keyboard moves, Compose holds back the other insets. */
+    private fun show(shown: ComposerRig, size: DeviceConfigurationOverride? = null, hasOwnInsets: Boolean = false, hasKeyboard: Boolean = !hasOwnInsets) {
         rig = shown
         compose.setContent {
             view = LocalView.current
@@ -603,14 +646,19 @@ class ComposerScreenTest {
                 // A window of its own does not take the size of what is around it.
                 if (size != null) {
                     val withInsets = if (hasOwnInsets) size then DeviceConfigurationOverride.WindowInsets(insets()) else size
-                    DeviceConfigurationOverride(withInsets) { ComposerContent(rig.model, ComposerPickers({}, {}), cancel = {}) }
+                    DeviceConfigurationOverride(withInsets) {
+                        WithKeyboard(hasKeyboard) { ComposerContent(rig.model, ComposerPickers({}, {}), cancel = {}) }
+                    }
                 } else if (isOpen) {
-                    Composer(rig.model, close = { isOpen = false })
+                    WithKeyboard(hasKeyboard) { Composer(rig.model, close = { isOpen = false }) }
                 }
             }
         }
         waitFor { exists(TestTags.COMPOSER_TEXT) }
     }
+
+    @Composable
+    private fun WithKeyboard(isShown: Boolean, content: @Composable () -> Unit) = if (isShown) content() else WithoutDeviceKeyboard(content)
 
     /** [tag] once it has been scrolled to: again, when the layout changed meanwhile and the focused field took its place. */
     private fun reach(tag: String, scroll: () -> Unit = { node(tag).performScrollTo() }): SemanticsNodeInteraction {

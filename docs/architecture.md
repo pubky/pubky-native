@@ -346,7 +346,7 @@ For each `pubky` SDK release:
    bump too.
 5. Build (`scripts/bootstrap.sh`, the app, the device link) and run the device check: Ring sign-in and sign-up with an invite,
    kill the app while Ring is open then approve and relaunch within 3 minutes, a large upload.
-6. Regenerate the licence notices when the crate graph changed.
+6. Regenerate the licence notices when the crate graph changed; Android's own (`android/README.md`, "Licence notices") whenever `Cargo.lock` did.
 
 Upstream path: file the session-holder requirements and the Phase 0 evidence on pubky-core-ffi (#40/#41) and switch back
 only if it ships maintained session handles, concurrent refresh and recovery, cancellable flows and streaming uploads with a
@@ -1292,7 +1292,7 @@ separate requests. If another device stores the same file between them, a subseq
 **The PUT**. `SocialWriteService.putMediaFile` calls `put_file` once per attachment. Rust reopens the staged file
 for each send and streams the bytes from disk. Earlier hashing still loads the whole file into memory. The crate's
 `v1_create_file_from_path` gives the same descriptor from a path without doing that, and can be cancelled; it is for
-Android's uploads, which only its debug build makes (`android/README.md`, "Attachments"), and iOS still hashes in memory. The homeserver infers the content type
+Android's uploads (`android/README.md`, "Attachments"), and iOS still hashes in memory. The homeserver infers the content type
 from the bytes and path. The watchdog allows 60 seconds for the first body poll (including PKARR and connection
 setup), 60 seconds between polls and 60 seconds for the response after the last byte. The crate checks the final URL
 after the request, so it can detect a changed destination only after a redirect has been followed.

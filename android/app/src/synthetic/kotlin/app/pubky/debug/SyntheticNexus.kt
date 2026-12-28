@@ -11,6 +11,7 @@ import app.pubky.nexus.NexusHotTag
 import app.pubky.nexus.NexusHttpRequest
 import app.pubky.nexus.NexusHttpResponse
 import app.pubky.nexus.NexusPost
+import app.pubky.nexus.NexusPostKeys
 import app.pubky.nexus.NexusPostCounts
 import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.NexusPostRelationships
@@ -43,7 +44,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * A made-up Nexus inside the debug build: it answers the requests the app's repository sends (`v1/stream/posts`,
+ * A made-up Nexus inside the debug build: it answers the requests the app's repository sends (`v1/stream/posts`, `v1/stream/posts/keys`,
  * `v1/post/…`, `v1/user/…`, `v1/stream/users`, `v1/stream/users/ids`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`, `v1/tags/hot`, `v1/search/…`, `v0/files/by_ids`) from synthetic posts and users, through the same [NexusTransport]
  * the real client uses, so the repository, the cache and Home run exactly as they will on real data. It never opens a
  * connection: every request is answered here, and [CONFIGURATION]'s host is under `.invalid`, which never resolves.
@@ -91,6 +92,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * With [withLongArticles] (the debug app) three articles as long as an article may be follow post 3: one of [LONG_ARTICLE_LENGTH] characters of
  * text, one of [LONG_ARTICLE_ITEMS] short list items, and one that shows its [LONG_ARTICLE_FILES] pictures [LONG_ARTICLE_PICTURES] times.
  *
+ * What is known of web links, and their pictures, is [links]'. With [withLinks] (the debug app) three posts follow post 15: a link to a page
+ * with a title and a picture, a link to a picture, and one that nothing is known of.
+ *
  * Hot: [SyntheticHot] has the tags and people of every reach and timeframe, and the posts are the feed's most popular ones. What is hot of all
  * time takes [SLOW] times as long as anything else, so that another choice can overtake it.
  *
@@ -117,6 +121,8 @@ class SyntheticNexus(
     private val withProtected: Boolean = false,
     /** Whether the feed holds the three longest articles ([LONG_ARTICLES]). */
     private val withLongArticles: Boolean = false,
+    /** Whether the feed holds a post for each kind of link preview. */
+    private val withLinks: Boolean = false,
 ) : NexusTransport {
     /** Which requests fail, as a network failure would. Counters are per source instance and thread-safe. */
     class Script(
@@ -186,8 +192,12 @@ class SyntheticNexus(
     /** Where the videos and audio files of posts come from. */
     val media = SyntheticMedia(latencyMillis, { isOffline }) { path -> fileAt(path)?.extension }
 
+    /** Where the previews of web links come from. */
+    val links = SyntheticLinks(latencyMillis) { isOffline }
+
     private val feed: List<NexusPost> = buildFeed().let { posts ->
-        val more = (if (withProtected) protectedPosts() else emptyList()) + if (withLongArticles) longArticles() else emptyList()
+        val more = (if (withProtected) protectedPosts() else emptyList()) + (if (withLongArticles) longArticles() else emptyList()) +
+            if (withLinks) linkPosts() else emptyList()
         if (more.isEmpty()) posts else (posts + more).sortedByDescending { it.details.indexedAt }
     }
 
@@ -265,6 +275,7 @@ class SyntheticNexus(
                     else -> stream(it)
                 }
             }
+            "v1/stream/posts/keys" -> keys(query(url))
             "v1/stream/users" -> query(url).let { if (it["source"] == "influencers") activePeople(it) else userStream(it) }
             "v1/tags/hot" -> hotTags(query(url))
             "v1/search/users/by_tags" -> peopleTagged(query(url))
@@ -325,9 +336,20 @@ class SyntheticNexus(
         } else if (script.repliesToFail.failsNext()) {
             throw IOException("synthetic replies failure")
         }
-        val parent = find("${query["author_id"]}:${query["post_id"]}") ?: return NOT_FOUND
-        val later = repliesTo(parent.details.uri).filter { end == null || it.details.indexedAt >= end }
-        return ok(ListSerializer(NexusPost.serializer()), later.take(query["limit"]?.toIntOrNull() ?: PAGE))
+        return replyPage(query)?.let { ok(ListSerializer(NexusPost.serializer()), it) } ?: NOT_FOUND
+    }
+
+    /** The page of replies [query] asks for; null when there is no such post. */
+    private fun replyPage(query: Map<String, String>): List<NexusPost>? {
+        val end = query["end"]?.toLongOrNull()
+        val parent = find("${query["author_id"]}:${query["post_id"]}") ?: return null
+        return repliesTo(parent.details.uri).filter { end == null || it.details.indexedAt >= end }.take(query["limit"]?.toIntOrNull() ?: PAGE)
+    }
+
+    /** Where the last reply of a page is. No post here reports another time than its place, so a feed never asks. */
+    private fun keys(query: Map<String, String>): NexusHttpResponse {
+        if (query["source"] != "post_replies") return NOT_FOUND
+        return ok(NexusPostKeys.serializer(), NexusPostKeys(replyPage(query)?.lastOrNull()?.details?.indexedAt))
     }
 
     /** The replies to the post at [uri], oldest first: those of the feed, then those that were [index]ed. */
@@ -830,6 +852,15 @@ class SyntheticNexus(
         },
     )
 
+    private fun linkPosts(): List<NexusPost> = after(
+        15,
+        listOf(
+            post(ADA, postId(LINK_TO_PAGE), 0, "An invented page: ${SyntheticLinks.PAGE}"),
+            post(BO, postId(LINK_TO_PICTURE), 0, "An invented picture: ${SyntheticLinks.PICTURE}"),
+            post(CY, postId(LINK_TO_NOTHING), 0, "A page nothing is known of: ${SyntheticLinks.UNKNOWN}"),
+        ),
+    )
+
     /** [posts] in order between post [number] of the feed and the next one. */
     private fun after(number: Int, posts: List<NexusPost>): List<NexusPost> = posts.mapIndexed { index, post ->
         post.copy(details = post.details.copy(indexedAt = base - number * STEP_MILLIS - (index + 1) * STEP_MILLIS / (posts.size + 1)))
@@ -1110,6 +1141,11 @@ class SyntheticNexus(
 
             Thanks for reading, #synthetic readers.
         """.trimIndent()
+
+        // The posts of [withLinks], for [postId].
+        const val LINK_TO_PAGE = 661
+        const val LINK_TO_PICTURE = 662
+        const val LINK_TO_NOTHING = 663
 
         // The posts of [withLongArticles], for [postId].
         const val LONG_TEXT = 651

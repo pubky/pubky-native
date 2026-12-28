@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
+import app.pubky.bookmarks.LocalBookmarks
+import app.pubky.collections.DeleteCollection
 import app.pubky.collections.FollowCollection
 import app.pubky.compose.LocalOwnPosts
 import app.pubky.compose.compositeIdOf
@@ -76,6 +78,8 @@ import app.pubky.profile.SectionTitle
 import app.pubky.ui.ScreenTopBar
 import app.pubky.ui.SectionLabel
 import app.pubky.ui.TestTags
+import app.pubky.ui.pane
+import app.pubky.ui.rememberPaneName
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
@@ -129,7 +133,8 @@ internal fun PostDetailHost(
     val replies = own?.takeIf { loaded.repliesPhase == LoadPhase.Loaded }?.replies(holder.compositeId, loaded.replies) ?: loaded.replies
     val collection = loaded.post?.let { collectionOf((own?.shown(it) ?: it).details, PostTextCache.shared) }
     val state = when {
-        collection != null -> loaded.listingItems(own?.deleted?.visible(loaded.items) ?: loaded.items)
+        // The post whose save sheet is open stays, as in every list.
+        collection != null -> loaded.listingItems(own?.let { it.deleted.visible(it.collections.items(checkNotNull(loaded.post), loaded.items, LocalBookmarks.current?.sheet?.id)) } ?: loaded.items)
         replies === loaded.replies -> loaded
         else -> loaded.copy(replies = replies)
     }
@@ -162,8 +167,11 @@ internal fun PostDetailHost(
         restorationSettled = true
     }
 
-    Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_POST)) {
-        ScreenTopBar(stringResource(if (collection == null) R.string.post_detail_title else R.string.collection_title), back, TestTags.POST_DETAIL_BACK)
+    val title = stringResource(if (collection == null) R.string.post_detail_title else R.string.collection_title)
+    // Whether it is a collection is not known before the post is, also when it could not be loaded.
+    val pane = rememberPaneName(title, isSettled = loaded.post != null, standsIn = loaded.postPhase is LoadPhase.Failed)
+    Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_POST).pane(pane)) {
+        ScreenTopBar(title, back, TestTags.POST_DETAIL_BACK)
         RefreshableList(refresh = { holder.refresh().join() }, Modifier.weight(1f)) { refreshAction ->
             LazyColumn(
                 state = listState,
@@ -215,7 +223,10 @@ internal fun LazyListScope.thread(
                     ArticleTop(LocalOwnPosts.current?.shown(post) ?: post, article, now, openProfile)
                 } else {
                     PostCard(post, viewer, now, mentionNames = mentionNames, openPost = openPost, openProfile = openProfile, isExpanded = true) {
-                        if (collection != null) FollowCollection(post, viewer)
+                        if (collection != null) {
+                            FollowCollection(post, viewer)
+                            DeleteCollection(post, collection.name, state.replies)
+                        }
                     }
                 }
             }

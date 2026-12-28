@@ -12,8 +12,11 @@ import app.pubky.auth.SystemAttemptClock
 import app.pubky.auth.WalletOpener
 import app.pubky.bookmarks.BookmarkService
 import app.pubky.compose.ComposerDraftStore
+import app.pubky.collections.CollectionWriteService
 import app.pubky.compose.Composers
 import app.pubky.compose.PostWriteService
+import app.pubky.deletion.AccountDeletion
+import app.pubky.deletion.AccountDeletionService
 import app.pubky.feeds.SavedFeeds
 import app.pubky.feeds.SavedFeedsService
 import app.pubky.migration.MigrationRecordStore
@@ -42,6 +45,7 @@ import app.pubky.session.EncryptedPendingFlowStore
 import app.pubky.session.EncryptedSessionStore
 import app.pubky.session.PendingFlowStore
 import app.pubky.session.SessionHolder
+import app.pubky.session.SessionLogin
 import app.pubky.session.SessionStore
 import app.pubky.signup.EncryptedPendingInviteStore
 import app.pubky.signup.HomegateService
@@ -54,6 +58,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -62,8 +67,8 @@ import kotlinx.coroutines.withContext
  * files picked for them.
  * One per process, on the main thread, and it lives as long as [scope]: its stores order their work within one instance.
  *
- * Only the debug build constructs one, when asked to. It is not in [app.pubky.AppContainer], which every build has: the
- * minified and release builds must not contain the engine yet (`check<Variant>SyntheticFeed` in app/build.gradle.kts).
+ * [RealAccount] builds the app's. It is not in [app.pubky.AppContainer], which every build has: the benchmark build must not
+ * contain the engine (`checkBenchmarkSyntheticFeed` in app/build.gradle.kts).
  */
 class AccountGraph(
     private val scope: CoroutineScope,
@@ -119,6 +124,7 @@ class AccountGraph(
         profiles = ProfileReader(getPublic),
         profileMarks = profileMarks,
         accountData = PreferencesAndDrafts(),
+        lastReads = lastReads,
         policy = policy,
         clock = clock,
     )
@@ -182,18 +188,37 @@ class AccountGraph(
     ) = Composers.Factory { reader, ownPosts, login ->
         val posts = PostWriteService(holder, login, objects)
         val tools = AttachmentTools.of(holder, login, posts, files, attachments)
+        val profile = ProfileWriteService(holder, login, objects)
+        val deletion = AccountDeletionService(holder, login)
+        val collections = CollectionWriteService(holder, login, objects, tools.publisher::uploadAlone)
         Composers(
             posts, reader, ownPosts, drafts, scope,
-            SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
+            SocialWriteService(holder, login, objects), profile, tools,
             DeviceAvatarTools(attachments, tools.publisher::uploadAlone), LegacyFileDeletion(holder, login, reader, legacyFiles, getPublic),
-            BookmarkService(holder, login, objects),
-            support,
+            BookmarkService(holder, login, objects), collections, support,
+            AccountDeletion(
+                deletion::deleteAll,
+                withoutOtherWrites = { delete ->
+                    deletion.withoutOtherWrites(listOfNotNull(profile.oneAtATime, collections.oneAtATime, preferences.settingsTurn(login)), delete)
+                },
+                signOut = { signOut(login) },
+                scope,
+            ),
         )
+    }
+
+    /** The user's sign-out, unless [login] has ended already: another's is left alone. Returns once it has ended. */
+    private suspend fun signOut(login: SessionLogin) {
+        fun AccountState.isOf(login: SessionLogin) = this is AccountState.SignedIn && this.login == login
+        if (engine.state.value.isOf(login)) engine.signOut()
+        engine.state.first { !it.isOf(login) }
     }
 
     /** The notifications of the feeds of [feed], each of its feed's login as [composers] are. */
     fun notifications(): Notifications.Factory? = lastReads?.let { store ->
-        Notifications.Factory { reader, login -> Notifications(reader, LastReadService(holder, login, getPublic), store.of(login.owner), scope) }
+        Notifications.Factory { reader, login ->
+            Notifications(reader, LastReadService(holder, login, getPublic), store.of(login.owner) { holder.isCurrent(login) }, scope)
+        }
     }
 
     /** The saved feeds of the feeds of [feed], likewise. */
@@ -214,8 +239,6 @@ class AccountGraph(
     private fun followAccount(state: AccountState) {
         if (state is AccountState.SignedIn) preferences.load(state.login) else preferences.forget()
         followWithFeed()
-        // iOS's rule for them: gone with the session, whether it was signed out of, refused or not there at the start. The homeserver has the mark.
-        if (state is AccountState.SignedOut) scope.launch(start = CoroutineStart.UNDISPATCHED) { lastReads?.removeAll() }
     }
 
     private fun followWithFeed() {

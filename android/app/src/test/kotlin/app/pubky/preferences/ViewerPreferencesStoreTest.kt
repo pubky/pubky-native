@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -54,7 +55,9 @@ class ViewerPreferencesStoreTest {
             """{"pubky":"$PUBKY","settings":[]}""",
             """{"pubky":"$PUBKY","settings":{"updatedAt":1,"version":1}}""",
             """{"pubky":"$PUBKY","settings":{"blursModerated":true,"updatedAt":1,"version":1,"confirmsLinks":"no"}}""",
-            """{"pubky":"$PUBKY","unsent":{"unknown":true}}""",
+            """{"pubky":"$PUBKY","settings":{"blursModerated":true,"updatedAt":1,"version":1,"notificationsOff":{}}}""",
+            """{"pubky":"$PUBKY","settings":{"blursModerated":true,"updatedAt":1,"version":1,"notificationsOff":["later",1]}}""",
+            """{"pubky":"$PUBKY","unsent":["later"]}""",
             """{"pubky":"$PUBKY","unsent":{"reply":"no"}}""",
             """{"pubky":"$PUBKY","isWhole":"no"}""",
         )
@@ -72,6 +75,32 @@ class ViewerPreferencesStoreTest {
         directory.mkdirs()
         directory.resolve("$PUBKY.json").writeText("""{"pubky":"$PUBKY","settings":{"blursModerated":false,"updatedAt":7,"version":2},"mutes":["someone"]}""")
         assertEquals(SavedPreferences(ViewerSettings(false, 7, 2, confirmsLinks = true), setOf("someone"), isWhole = false), store().read(PUBKY))
+    }
+
+    @Test
+    fun aFieldAddedByALaterBuildIsIgnored() = runTest {
+        val unsent = full.copy(unsent = mapOf(ViewerSetting.REPLY to false))
+        store().write(PUBKY, unsent)
+        val file = directory.resolve("$PUBKY.json")
+        file.writeText(file.readText().replaceFirst("{", "{\"later\":[1],").replaceFirst("\"settings\":{", "\"settings\":{\"later\":{},"))
+        assertEquals(unsent, store().read(PUBKY))
+    }
+
+    /** The rest is kept, but it is no longer all of a file the homeserver had. The later build's own change that was not sent is lost. */
+    @Test
+    fun aSwitchOnlyALaterBuildHasIsSkippedAndTheCopyIsNotWhole() = runTest {
+        val written = SavedPreferences(ViewerSettings().with(ViewerSetting.REPLY, false), setOf("someone"), mapOf(ViewerSetting.REPLY to false))
+        for (place in listOf("[\"reply\"" to "[\"reply\",\"later\"", "{\"reply\":false" to "{\"reply\":false,\"later\":true", "{\"reply\":false" to "{\"reply\":false,\"later\":[1]")) {
+            store().write(PUBKY, written)
+            val file = directory.resolve("$PUBKY.json")
+            val changed = file.readText().replaceFirst(place.first, place.second)
+            assertTrue(changed, "later" in changed)
+            file.writeText(changed)
+            val read = store().read(PUBKY)
+            assertEquals(changed, written.copy(isWhole = false), read)
+            store().write(PUBKY, checkNotNull(read))
+            assertEquals("also once this build has saved it", read, store().read(PUBKY))
+        }
     }
 
     @Test

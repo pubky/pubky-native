@@ -6,6 +6,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -28,6 +30,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.AppContainer
+import app.pubky.R
 import app.pubky.debug.SyntheticHot
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
@@ -37,6 +40,7 @@ import app.pubky.nexus.FeedReach
 import app.pubky.nexus.HotTimeframe
 import app.pubky.profile.ProfileTab
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -116,6 +120,7 @@ class SearchJourneyTest {
         val nexus = nexus()
         show(nexus)
         openSearch()
+        compose.onNodeWithTag(TestTags.SCREEN_SEARCH).assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, context.getString(R.string.destination_search)))
         val text = "synthetic post"
         val ids = nexus.foundIds(text).take(10)
         type(text)
@@ -261,7 +266,7 @@ class SearchJourneyTest {
         val nexus = nexus()
         val container = container(nexus)
         val narrow = DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then DeviceConfigurationOverride.FontScale(2f)
-        compose.setContent { DeviceConfigurationOverride(narrow) { PubkyTheme { PubkyApp(container = container) } } }
+        compose.setContent { DeviceConfigurationOverride(narrow) { WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container = container) } } } }
         openSearch()
         val offered = TestTags.searchFoundTag(SyntheticHot.tags(null, HotTimeframe.ALL_TIME)[0].label)
         waitFor { exists(offered) }

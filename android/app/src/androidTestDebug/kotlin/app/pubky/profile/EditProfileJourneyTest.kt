@@ -11,9 +11,7 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -29,6 +27,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -58,9 +57,9 @@ import app.pubky.debug.syntheticHomeFeed
 import app.pubky.navigation.PubkyApp
 import app.pubky.nexus.FeedFilter
 import app.pubky.ui.TestTags
+import app.pubky.ui.WithoutDeviceKeyboard
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.Json
@@ -129,6 +128,7 @@ class EditProfileJourneyTest {
 
         // Nexus has not caught up yet, also when it is asked again.
         node(TestTags.PROFILE_NAME).performScrollTo().assertTextEquals("Elsewhere")
+        assertTrue("the initial in the bottom bar", showsInBar("E"))
         val action = node(TestTags.PROFILE_OVERVIEW).fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
         compose.runOnUiThread { action.action() }
         compose.waitForIdle()
@@ -195,7 +195,7 @@ class EditProfileJourneyTest {
     @Test
     fun whatIsTypedAndASaveUnderWaySurviveARotation() {
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { WithoutKeyboard { PubkyTheme { PubkyApp(container, rememberNavController()) } } }
+        restoration.setContent { WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, rememberNavController()) } } }
         waitFor { exists(TestTags.HOME_LIST) }
         openForm()
         type(TestTags.EDIT_PROFILE_NAME, "New Name")
@@ -250,7 +250,7 @@ class EditProfileJourneyTest {
         restoration.setContent { WithPicker() }
         waitFor { exists(TestTags.HOME_LIST) }
         val own = publish()
-        assertFalse("the viewer has no picture yet", hasPicture(card(own)))
+        assertFalse("the viewer has no picture yet", hasPicture(card(own)) || hasPicture(TestTags.TAB_PROFILE))
         openForm()
         val photo = TestPictures.taggedJpeg(TestPictures.jpeg(TestPictures.marked(400, 300)))
         assertTrue("the original says where it was taken", TestPictures.metadata(photo).isNotEmpty())
@@ -276,7 +276,7 @@ class EditProfileJourneyTest {
         assertEquals(emptyList<String>(), TestPictures.metadata(uploaded.single()))
         assertEquals("the file, then the profile that names it", writes.sent.first().first, storedImage())
         assertEquals(2, writes.sent.size)
-        waitFor { hasPicture(TestTags.PROFILE_AVATAR) }
+        waitFor { hasPicture(TestTags.PROFILE_AVATAR) && hasPicture(TestTags.TAB_PROFILE) }
         node(TestTags.TAB_HOME).performClick()
         waitFor { exists(TestTags.HOME_LIST) }
         waitFor { hasPicture(card(own)) }
@@ -323,7 +323,7 @@ class EditProfileJourneyTest {
         press(TestTags.EDIT_PROFILE_SAVE)
         waitFor { exists(TestTags.SCREEN_PROFILE) && !exists(TestTags.SCREEN_EDIT_PROFILE) }
         assertEquals(null, storedImage())
-        assertFalse(hasPicture(TestTags.PROFILE_AVATAR))
+        assertFalse(hasPicture(TestTags.PROFILE_AVATAR) || hasPicture(TestTags.TAB_PROFILE))
         node(TestTags.TAB_HOME).performClick()
         waitFor { exists(TestTags.HOME_LIST) }
         assertFalse(hasPicture(card(own)))
@@ -335,7 +335,7 @@ class EditProfileJourneyTest {
         val feed = checkNotNull(container.feed(context))
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 480.dp)) then DeviceConfigurationOverride.FontScale(2f)) {
-                WithoutKeyboard { PubkyTheme { EditProfileRoute(checkNotNull(feed.composers).profile, SyntheticNexus.VIEWER.id, back = {}) } }
+                WithoutDeviceKeyboard { PubkyTheme { EditProfileRoute(checkNotNull(feed.composers).profile, SyntheticNexus.VIEWER.id, back = {}) } }
             }
         }
         waitFor { exists(TestTags.EDIT_PROFILE_NAME) }
@@ -357,13 +357,8 @@ class EditProfileJourneyTest {
 
     @Composable
     private fun WithPicker() = CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
-        WithoutKeyboard { PubkyTheme { PubkyApp(container, rememberNavController()) } }
+        WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, rememberNavController()) } }
     }
-
-    /** The device's keyboard comes up a moment after a field is typed in and pushes the form up, between a scroll to a button and the press. */
-    @OptIn(ExperimentalComposeUiApi::class)
-    @Composable
-    private fun WithoutKeyboard(content: @Composable () -> Unit) = InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }, content = content)
 
     /** The activity's place for results, which outlives the screens as the real one does. */
     private inner class Picker :
@@ -382,7 +377,7 @@ class EditProfileJourneyTest {
     /** A picture of the MediaStore, a provider in another process. */
     private fun offer(bytes: ByteArray): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "avatar")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "avatar-${UUID.randomUUID()}")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
         }
         val address = checkNotNull(context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)).also { offered += it }
@@ -429,8 +424,11 @@ class EditProfileJourneyTest {
     private fun hasPicture(ancestor: String) = compose.onAllNodes(hasTestTag(TestTags.AVATAR_PICTURE) and hasAnyAncestor(hasTestTag(ancestor)), useUnmergedTree = true)
         .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
 
+    private fun showsInBar(text: String) = compose.onAllNodes(hasText(text) and hasAnyAncestor(hasTestTag(TestTags.TAB_PROFILE_AVATAR)), useUnmergedTree = true)
+        .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+
     private fun show() {
-        compose.setContent { WithoutKeyboard { PubkyTheme { PubkyApp(container, rememberNavController()) } } }
+        compose.setContent { WithoutDeviceKeyboard { PubkyTheme { PubkyApp(container, rememberNavController()) } } }
         waitFor { exists(TestTags.HOME_LIST) }
     }
 

@@ -11,6 +11,7 @@ import app.pubky.R
 import app.pubky.account.AccountGraph
 import app.pubky.account.AccountState
 import app.pubky.account.ProfileMarkStore
+import app.pubky.account.RealAccount
 import app.pubky.account.RestoreFailure
 import app.pubky.account.SignInNotice
 import app.pubky.attachments.AttachmentUploadService
@@ -19,6 +20,8 @@ import app.pubky.attachments.PreparedAttachment
 import app.pubky.attachments.TestPictures
 import app.pubky.attachments.TestProvider
 import app.pubky.auth.AuthCallbackInbox
+import app.pubky.auth.AuthCallbackKind
+import app.pubky.auth.AuthCallbackLinks
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.RingErrorCode
 import app.pubky.auth.SignInPolicy
@@ -33,31 +36,41 @@ import app.pubky.compose.PostWriteService
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.TagOutcome
 import app.pubky.compose.WriteException
-import app.pubky.debug.RealNexus
 import app.pubky.home.LoadPhase
 import app.pubky.migration.MigrationRecord
 import app.pubky.migration.MigrationRecordStore
+import app.pubky.migration.MigrationStage
+import app.pubky.nexus.CrateV1MediaNames
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.NexusCache
+import app.pubky.nexus.NexusClient
+import app.pubky.nexus.NexusConfiguration
+import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTag
 import app.pubky.nexus.SocialUri
 import app.pubky.nexus.SocialUri.PostRef
 import app.pubky.nexus.TimelinePost
+import app.pubky.notifications.LastReadStore
 import app.pubky.onboarding.Onboarding
 import app.pubky.onboarding.OnboardingNotice
 import app.pubky.onboarding.SuggestionsModel
 import app.pubky.preferences.SavedPreferences
 import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.preferences.ViewerPreferencesStore
+import app.pubky.preferences.ViewerSetting
 import app.pubky.preferences.ViewerSettings
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantSession
+import app.pubky.rustadapter.MigrationStep
 import app.pubky.rustadapter.PublicReads
 import app.pubky.rustadapter.RustGrantClient
 import app.pubky.rustadapter.RustLegacyFileAddresses
 import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.RustSocialObjects
+import app.pubky.rustadapter.SignInRequest
+import app.pubky.search.RecentSearchStore
 import app.pubky.session.EncryptedPendingFlowStore
 import app.pubky.session.EncryptedSessionStore
 import app.pubky.session.PendingFlowRead
@@ -66,6 +79,9 @@ import app.pubky.session.SessionHolder
 import app.pubky.session.SessionLogin
 import app.pubky.session.SessionRead
 import app.pubky.session.StoredSession
+import app.pubky.signup.EncryptedPendingInviteStore
+import app.pubky.signup.PendingInvite
+import app.pubky.signup.PendingInviteRead
 import app.pubky.social.TagFailure
 import app.pubky.social.TagTarget
 import kotlinx.coroutines.CompletableDeferred
@@ -78,6 +94,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -98,13 +115,15 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.KeyStore
+import java.util.Collections
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The real account as the debug build runs it, [AccountGraph.on] with [RealNexus]'s feed, against a real homeserver that exists only for
+ * The real account as the app runs it, [AccountGraph.on] with [RealAccount]'s feed, against a real homeserver that exists only for
  * the run: the engine, the encrypted stores, the Keystore, the holder, the preferences, the feed, the composers, the drafts,
  * [RustGrantClient] and the crate. Two things are stand-ins: the wallet, whose link goes to the testnet's signer, and Nexus ([TestnetNexus]).
  * [TestnetWire] sees what is written and can keep the homeserver's answers from the app.
@@ -135,7 +154,7 @@ class TestnetAccountTest {
     /** All that the account and its feed do runs in children of it. Never cancelled: the process ends with the method. */
     private val accountJob = SupervisorJob()
 
-    // As DebugPubkyApplication builds it.
+    // As RealAccount.start builds it.
     private val graph by lazy {
         AccountGraph.on(
             context,
@@ -145,7 +164,7 @@ class TestnetAccountTest {
             WalletOpener(wallet),
             SignInPolicy(relay = runner.inbox),
             wire,
-        ).also { it.feed = RealNexus(context, nexus.transport).accountFeed(it.composers(RustSocialObjects)) }
+        ).also { it.feed = RealAccount(context, nexus.transport).feed(it.composers(RustSocialObjects)) }
     }
     private val engine get() = graph.engine
 
@@ -203,6 +222,175 @@ class TestnetAccountTest {
         assertEquals("one bearer, for the restore", mints + 1, mints())
         assertEquals(before, records(account))
         assertEquals("1", ask("grants"))
+    }
+
+    // An update: `scripts/ci-android-emulator.sh upgrade` installs another version of the app over this one between two steps
+
+    /** The version that signed in fills every store. */
+    @Test
+    fun fillsEveryStore() = step {
+        val me = currentAccount().pubky
+        assertEquals("nothing has filled them yet", emptyList<Long>(), writers())
+        val screens = signedIn(me)
+        fillStores(screens)
+    }
+
+    /**
+     * A newer version finds all that the ones before it left, first with stores that nothing else has used yet, then as the app: the account is
+     * back without a wallet, and what was not sent is sent. Then it leaves the same of its own, for the version after it.
+     */
+    @Test
+    fun findsWhatTheVersionBeforeLeft() = step {
+        val account = currentAccount()
+        val me = account.pubky
+        val earlier = writers()
+        val last = earlier.last()
+        assertTrue("version $version is no update of $last", version > last)
+
+        val before = assertAllRecords(account)
+        val saved = before.preferences!!
+        val switchedOff = earlier.indices.map(::switchOf)
+        assertEquals("the switches", switchedOff.toSet(), saved.settings!!.notificationsOff)
+        assertFalse("another setting", saved.settings.blursModerated)
+        assertEquals("the change that was not sent", mapOf(switchedOff.last() to false), saved.unsent)
+        assertTrue("the mutes", saved.mutes == setOf(account.muted))
+        assertEquals("the searches", earlier.reversed().map(::searchOf), RecentSearchStore(context).of(me).run { load(); terms.value })
+        assertEquals("the read mark", readMarkOf(last), LastReadStore(context).of(me).read())
+        // Prints as redacted.
+        assertEquals("the invite", PendingInviteRead.Found(inviteOf(last)), EncryptedPendingInviteStore(context).read())
+        assertEquals("the draft", replyOf(last), draft(me)?.text)
+        assertEquals("the cached posts", earlier.reversed().map(::postOf), cachedHome(me))
+
+        val mints = mints()
+        val screens = signedIn(me)
+        assertTrue("no wallet was asked", opened.tryReceive().isFailure)
+        assertEquals("one bearer, for the restore", mints + 1, mints())
+        assertEquals("1", ask("grants"))
+        assertEquals("all but the preferences", before.copy(preferences = null), records(account).copy(preferences = null))
+        assertEquals("the invite of someone signed in", PendingInviteRead.Absent, EncryptedPendingInviteStore(context).read())
+
+        eventually("the change is sent") { ViewerPreferencesStore(context).read(me)?.unsent?.isEmpty() == true }
+        val sent = wire.writes.toList().last { it.url.endsWith("/settings.json") }
+        assertEquals("the switches the homeserver has", switchedOff.toSet(), ViewerSettings.parse(sent.text!!)!!.notificationsOff)
+
+        onMain { screens.home.refresh() }
+        assertEquals(earlier.reversed().map(::postOf), onMain { screens.home.shown.map { it.details.content } })
+        onMain { screens.composers.restore() }
+        eventually("the draft is open") { onMain { screens.composers.open } != null }
+        val reply = onMain { screens.composers.open!! }
+        assertEquals(replyOf(last), onMain { reply.textField.text.toString() })
+        val parent = (reply.context as ComposeContext.Reply).parent
+        // By the homeserver, which knows nothing of the draft.
+        val answered = homeserver.posts(me).values.single { homeserver.post(it.last()).content == postOf(last) }.single().substringBeforeLast('/')
+        assertEquals("the post it answers", answered to compositeId(answered), parent.details.uri to parent.id)
+        assertEquals(postOf(last), parent.details.content)
+        assertEquals(Phase.Published, reply.send())
+        val written = wire.posts.single()
+        assertEquals("the bytes on the homeserver", written.text, homeserver.text(written.url))
+        assertEquals(answered, homeserver.post(written.url).parent)
+        eventually("the draft is gone") { draft(me) == null }
+
+        fillStores(screens)
+    }
+
+    /**
+     * Something of this version in each store, by the app's own code. The engine lets no invite be with a session, so that one is put there by its
+     * store alone, as the read mark is, which the app moves with the notifications Nexus has.
+     */
+    private suspend fun fillStores(screens: TestnetScreens) {
+        val me = screens.feed.reader.viewer
+        val switch = switchOf(writers().size)
+        val post = screens.publish(postOf(version)) { composers.start(ComposeContext.Post) }
+        nexus.catchUp(me)
+        onMain { screens.home.refresh() }
+        onMain { graph.recentSearches!!.of(me).remember(searchOf(version)) }
+        LastReadStore(context).of(me).write(readMarkOf(version))
+        EncryptedPendingInviteStore(context).write(inviteOf(version))
+        screens.compose(replyOf(version)) { actions.reply(home.card(post)) }
+        screens.leaveApp(replyOf(version))
+
+        // The homeserver is out of reach, and this process does not try again.
+        eventually("the preferences are known") { (graph.preferences.state.value as? ViewerPreferencesState.Known)?.isFresh == true }
+        offline {
+            onMain { graph.preferences.set(switch, false) }
+            eventually("the change was not sent") { graph.preferences.failure.value != null }
+        }
+        eventually("the change is saved") { ViewerPreferencesStore(context).read(me)?.unsent == mapOf(switch to false) }
+        writersFile.appendText("$version\n")
+    }
+
+    /** Of the build that runs, which is the shrunk one: its tests are in it. */
+    private val version: Long by lazy { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }
+
+    /** The versions that have filled the stores, the first one first. The test's own file. */
+    private fun writers(): List<Long> = if (writersFile.exists()) writersFile.readLines().map(String::toLong) else emptyList()
+
+    private val writersFile by lazy { File(context.filesDir, "versions-that-wrote") }
+
+    private fun postOf(version: Long) = "Synthetic, from version $version"
+    private fun replyOf(version: Long) = "Synthetic, not sent by version $version"
+    private fun searchOf(version: Long) = "synthetic $version"
+    private fun readMarkOf(version: Long) = 1_790_000_000_000 + version
+    private fun inviteOf(version: Long) = PendingInvite("synthetic homeserver", "synthetic code $version", savedAt = version)
+
+    /** The switch the [n]th version to fill the stores turns off, and all after it find off. */
+    private fun switchOf(n: Int): ViewerSetting = ViewerSetting.notifications[n]
+
+    /**
+     * The first page of Home as the cache's files have it, before the app has a cache of its own: there may be one only. Activated as the app
+     * does it: files without the record of flagged people are wiped then, and the app would fetch the page again as if nothing had been lost.
+     */
+    private suspend fun cachedHome(pubky: String): List<String> {
+        val cache = NexusCache(File(context.cacheDir, NexusCache.DIRECTORY_NAME))
+        // Otherwise the activation would wipe them.
+        assertTrue("the cache is the account's, in this version's format", cache.isOwnedBy(pubky))
+        val production = NexusConfiguration.PRODUCTION
+        val repository =
+            NexusRepository(NexusClient(nexus.transport), NexusEndpoints(production), CrateV1MediaNames, cache, moderationRules = production.moderation)
+        repository.activate(pubky)
+        return repository.cachedTimeline(FeedFilter(), pubky).valueOrNull?.posts.orEmpty().map { it.details.content }
+    }
+
+    // Migration
+
+    /**
+     * An account with something under the old paths. The app asks first; then the crate copies, and tells Kotlin of each step on a thread of
+     * its own.
+     */
+    @Test
+    fun migratesOldData() = step {
+        val account = newAccount()
+        val (old, v1) = directories(account.pubky)
+        val follow = "${old}follows/${account.muted}"
+        val post = "${old}posts/0035Q4D3H1SF0"
+        signInPastTheApp().use {
+            it.putText(follow, """{"created_at":1700000000000}""")
+            it.putText(post, """{"content":"Synthetic, old","kind":"short"}""")
+        }
+        start()
+        state<AccountState.SignedOut>()
+        // Unconfined, so that no stage is passed over: each is set on the main thread, where this then runs.
+        val stages = Collections.synchronizedList(mutableListOf<MigrationStage>())
+        val watching = launch(Dispatchers.Unconfined) {
+            engine.state.collect { state -> (state as? AccountState.Migrating)?.let { stages += it.stage } }
+        }
+
+        approveSignIn()
+        val asked = withTimeoutOrNull(SIGN_IN_TIMEOUT) { engine.state.first { it == AccountState.Migrating(account.pubky, MigrationStage.Confirm) } }
+        assertNotNull("the user is asked: ${engine.state.value}", asked)
+        assertEquals("nothing is copied yet", null, homeserver.text("${v1}follows/${account.muted}.json"))
+        onMain { engine.startMigration() }
+        assertEquals(account.pubky, state<AccountState.SignedIn>(SIGN_IN_TIMEOUT).login.owner)
+        watching.cancel()
+
+        val reported = synchronized(stages) { stages.filterIsInstance<MigrationStage.Running>().map { it.progress } }
+        assertTrue("the crate's steps reached the app: $reported", reported.any { it.step != MigrationStep.CHECKING && it.total > 0 })
+        assertNotNull("the follow is copied", homeserver.text("${v1}follows/${account.muted}.json"))
+        val copied = wire.listPastTheApp(listOf("${v1}posts/")).map { homeserver.text(it) }
+        assertEquals("and the post", listOf("Synthetic, old"), copied.map { JSONObject(it!!).getString("content") })
+        for (url in listOf(follow, post)) assertNotNull("the old data stays", homeserver.text(url))
+        assertPreferencesSaved(account)
+        assertAllRecords(account)
     }
 
     // The homeserver out of reach
@@ -495,6 +683,102 @@ class TestnetAccountTest {
             // Ended at the homeserver.
         }
     }
+
+    // The account's deletion
+
+    /**
+     * An account with something in each of the four directories deletes itself. The homeserver goes away in the middle and is back for the second
+     * try. Another account on the same homeserver keeps every byte, and the key still signs in.
+     */
+    @Test
+    fun deleteAccount() = step {
+        val other = newAccount().pubky
+        val theirs = signInPastTheApp()
+        assertEquals(other, theirs.pubky)
+        for (tree in directories(other)) theirs.putText("${tree}synthetic/kept.json", """{"kept":"é"}""")
+        val before = theirs.contents()
+        assertEquals("the testnet's three and these", 7, before.size)
+
+        val me = newAccount().pubky
+        start()
+        state<AccountState.SignedOut>()
+        val screens = signInAs(me)
+        onMain { screens.home.refresh() }
+        val post = screens.publish("Synthetic, soon gone #gone") { composers.start(ComposeContext.Post) }
+        screens.publish("Synthetic answer, soon gone") { actions.reply(home.card(post)) }
+        val withFiles = screens.compose(WITH_FILES) { composers.start(ComposeContext.Post) }
+        withFiles.attach(photo(Color.RED), DOCUMENT)
+        assertEquals(Phase.Published, withFiles.send())
+        val bookmarks = onMain { screens.composers.bookmarks!!.also { it.toggle(screens.home.card(post)) } }
+        eventually("the bookmark is stored") { onMain { !bookmarks.isPending(screens.home.card(post)) } }
+        val (legacy, v1, private, own) = directories(me)
+        wire.putPastTheApp("${legacy}posts/0035Q4D3H1SA0", "{}")
+        wire.putPastTheApp("${legacy}profile.json", """{"name":"Old"}""")
+        wire.putPastTheApp("${own}last_read.json", """{"timestamp":1}""")
+        wire.putPastTheApp("${private}feeds/synthetic.json", "{}")
+        val stored = wire.listPastTheApp(directories(me))
+        for (part in listOf("${v1}posts/", "${v1}tags/", "${v1}files/", "${v1}profile.json", "${private}bookmarks/", "${private}feeds/", "${private}mutes/", "${own}settings.json")) {
+            assertTrue(part.removePrefix("pubky://$me"), stored.any { it.startsWith(part) })
+        }
+
+        fun deletes() = synchronized(wire.writes) { wire.writes.filter { it.text == null && !it.isFile }.map { it.url } }
+        wire.writes.clear()
+        wire.onAnswer = { if (deletes().size == 3) ask("offline") }
+        val deletion = screens.composers.accountDeletion!!
+        try {
+            onMain {
+                deletion.open()
+                deletion.delete()
+            }
+            eventually("the deletion has failed") { onMain { deletion.failure } != null }
+        } finally {
+            wire.onAnswer = {}
+            ask("online")
+        }
+        assertEquals("still signed in", me, state<AccountState.SignedIn>().login.owner)
+        val gone = deletes().take(3)
+        assertEquals("the last ones by address go first", stored.filterNot { it.endsWith("/profile.json") }.sortedDescending().take(3), gone)
+        assertEquals("and nothing else went", stored.toSet() - gone.toSet(), wire.listPastTheApp(directories(me)).toSet())
+
+        wire.writes.clear()
+        onMain { deletion.delete() }
+        assertEquals(AccountState.SignedOut(), state<AccountState.SignedOut>())
+        assertEquals("the profile last", listOf("${legacy}profile.json", "${v1}profile.json"), deletes().takeLast(2))
+        assertEquals("each once, and only what was left", stored.toSet() - gone.toSet() to stored.size - 3, deletes().toSet() to deletes().size)
+        eventually("the homeserver ended the grant") { ask("grants") == "0" }
+        eventually("the device's records are gone") { files().isEmpty() && drafts().isEmpty() }
+
+        val again = signInPastTheApp()
+        assertEquals("the key still signs in", me, again.pubky)
+        assertEquals("all four are empty", emptyMap<String, String?>(), again.contents())
+        assertEquals("the other account's are as they were", before, theirs.contents())
+
+        // In the app it is an account without a profile, which it asks for one.
+        approveSignIn()
+        onboarding(me, SIGN_IN_TIMEOUT)
+    }
+
+    /** A session of its own for the current account, with the app's grant. The app knows nothing of it. */
+    private suspend fun signInPastTheApp(): GrantSession {
+        val policy = SignInPolicy(relay = runner.inbox)
+        val attempt = UUID.randomUUID()
+        fun link(kind: AuthCallbackKind) = AuthCallbackLinks.link(kind, attempt)
+        val flow = RustGrantClient().startSignIn(
+            SignInRequest(policy.capabilities, policy.clientId, policy.relay, policy.sourceName, link(AuthCallbackKind.SUCCESS), link(AuthCallbackKind.ERROR), link(AuthCallbackKind.CANCEL)),
+        )
+        return flow.use {
+            ask("approve ${it.authorizationLink()}")
+            it.approve()
+        }
+    }
+
+    /** The four the app writes to. */
+    private fun directories(pubky: String) =
+        listOf("pub/pubky.app", "pub/social/v1", "priv/social/v1", "priv/app.pubky/v1").map { "pubky://$pubky/$it/" }
+
+    /** What is in them, as text, by address. */
+    private suspend fun GrantSession.contents(): Map<String, String?> =
+        directories(pubky).flatMap { listAll(it) }.associateWith { getText(it) }
 
     // The whole stack: Home, threads and composers as the debug build joins them, over the homeserver and a Nexus that lags as it is told
 

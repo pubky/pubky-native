@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -93,6 +94,7 @@ import app.pubky.ui.PubkyButtonSize
 import app.pubky.ui.PubkyButtonVariant
 import app.pubky.ui.ScreenTopBar
 import app.pubky.ui.TestTags
+import app.pubky.ui.pane
 import app.pubky.ui.theme.CaptionStyle
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
@@ -115,8 +117,9 @@ fun EditProfileRoute(own: OwnProfile, viewer: String, back: () -> Unit, modifier
     val leave by rememberUpdatedState(back)
     // Also one that comes back with another destination's stack after it was saved.
     LaunchedEffect(model.isSaved) { if (model.isSaved) leave() }
-    Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_EDIT_PROFILE)) {
-        ScreenTopBar(stringResource(R.string.edit_profile_title), back, TestTags.EDIT_PROFILE_BACK)
+    val title = stringResource(R.string.edit_profile_title)
+    Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_EDIT_PROFILE).pane(title)) {
+        ScreenTopBar(title, back, TestTags.EDIT_PROFILE_BACK)
         Column(
             verticalArrangement = Arrangement.spacedBy(Spacing.s6),
             modifier = Modifier
@@ -326,7 +329,7 @@ private fun LinksSection(model: EditProfileModel) = Section(R.string.edit_profil
             icon = R.drawable.ic_link,
             modifier = Modifier.testTag(TestTags.EDIT_PROFILE_ADD_LINK),
         )
-        ProfileSheet(isAdding, close = { isAdding = false }) {
+        ProfileSheet(stringResource(R.string.edit_profile_add_link), isAdding, close = { isAdding = false }) {
             key(model.newLink) { NewLinkFields(model.newLink, cancel = { isAdding = false }) { if (model.addLink()) isAdding = false } }
         }
     }
@@ -447,7 +450,7 @@ private fun Modifier.chooses(choose: () -> Unit, enabled: Boolean) = composed {
  * it, and what is wrong with it, itself. [action] is at its end.
  */
 @Composable
-private fun FormField(
+internal fun FormField(
     value: String,
     type: (String) -> Unit,
     label: String,
@@ -460,6 +463,9 @@ private fun FormField(
     minHeight: Dp = 48.dp,
     /** How many UTF-16 units it takes; null for as many as are typed. */
     maxUnits: Int? = null,
+    /** Another cut than by [maxUnits]. */
+    cut: InputTransformation? = null,
+    enabled: Boolean = true,
     action: (@Composable () -> Unit)? = null,
 ) {
     // The field has the text and tells the model of each change; the model never changes what is in a field that is shown.
@@ -492,7 +498,8 @@ private fun FormField(
         ) {
             BasicTextField(
                 state = typed,
-                inputTransformation = remember(maxUnits) { maxUnits?.let(::cutTo) },
+                inputTransformation = cut ?: remember(maxUnits) { maxUnits?.let(::cutTo) },
+                enabled = enabled,
                 textStyle = MediumBody.copy(color = PubkyColors.Foreground),
                 cursorBrush = SolidColor(PubkyColors.Brand),
                 keyboardOptions = keyboard,
@@ -519,11 +526,11 @@ private fun FormField(
 
 /** Said when it appears, too. */
 @Composable
-private fun FormError(text: String) = Text(
+internal fun FormError(text: String, tag: String = TestTags.EDIT_PROFILE_ERROR) = Text(
     text = text,
     style = CaptionStyle,
     color = PubkyColors.Destructive,
-    modifier = Modifier.testTag(TestTags.EDIT_PROFILE_ERROR).semantics { liveRegion = LiveRegionMode.Polite },
+    modifier = Modifier.testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
 )
 
 @Composable

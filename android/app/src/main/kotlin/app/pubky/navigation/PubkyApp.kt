@@ -36,7 +36,10 @@ import app.pubky.bookmarks.BookmarkBanner
 import app.pubky.bookmarks.BookmarksScreen
 import app.pubky.bookmarks.LocalBookmarks
 import app.pubky.bookmarks.SaveSheet
+import app.pubky.collections.CollectionDeletion
 import app.pubky.collections.CollectionsRoute
+import app.pubky.collections.LocalCollectionCuration
+import app.pubky.collections.NewCollectionSheet
 import app.pubky.compose.ComposeContext
 import app.pubky.compose.Composer
 import app.pubky.compose.Composers
@@ -44,6 +47,7 @@ import app.pubky.compose.DeletionConfirmation
 import app.pubky.compose.LocalOwnPosts
 import app.pubky.compose.ProfileErrorBanner
 import app.pubky.compose.PublishNoticeBanner
+import app.pubky.deletion.DeleteAccountSheet
 import app.pubky.compose.TagErrorBanner
 import app.pubky.compose.WriteErrorBanner
 import app.pubky.home.ComposerActions
@@ -84,6 +88,7 @@ import app.pubky.ui.PlaceholderScreen
 import app.pubky.ui.PubkyBottomBar
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyColors
+import app.pubky.ui.viewerInBar
 
 /** The shell of a build whose [container] has the feed, or none. */
 @Composable
@@ -132,6 +137,8 @@ fun PubkyApp(
     val announcer = remember { Announcer() }
     val ownProfile = composers?.profile
     val bookmarks = composers?.bookmarks
+    val collections = composers?.collections
+    val accountDeletion = composers?.accountDeletion
     // Who cannot write has nothing to change them with.
     val preferences = feed?.preferences?.takeIf { composers != null }
     val editProfile: (() -> Unit)? = remember(navController, ownProfile) { if (ownProfile == null) null else ({ navController.openEditProfile() }) }
@@ -144,6 +151,7 @@ fun PubkyApp(
         LocalFollows provides composers?.follows,
         LocalTagging provides composers?.tagging,
         LocalBookmarks provides bookmarks,
+        LocalCollectionCuration provides collections,
         LocalOwnProfile provides composers?.profile,
         LocalSupport provides composers?.support,
         LocalViewerPreferences provides preferences,
@@ -155,7 +163,12 @@ fun PubkyApp(
             ComposerHost(it)
             DeletionConfirmation(it)
         }
-        bookmarks?.let { SaveSheet(it) }
+        bookmarks?.let { SaveSheet(it, collections) }
+        collections?.let {
+            CollectionDeletion(it, leave = navController::closePost)
+            NewCollectionSheet(it, open = openPost)
+        }
+        accountDeletion?.let { DeleteAccountSheet(it) }
         feed?.notifications?.let { NotificationsHost(it) }
         feed?.let { WelcomeSheet(it.arrival, it.reader.viewer) }
         mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
@@ -170,6 +183,7 @@ fun PubkyApp(
                         selected = selected,
                         onSelect = { navController.select(it, alreadySelected = it == selected) },
                         newNotifications = newNotifications(feed?.notifications),
+                        viewer = viewerInBar(reader, selected),
                     )
                 },
             ) { padding ->
@@ -183,7 +197,7 @@ fun PubkyApp(
                         navigation(startDestination = destination.startRoute, route = destination.graphRoute) {
                             composable(destination.startRoute) {
                                 when {
-                                    // A feed only where the build has one (debug's synthetic Nexus); else the app's name.
+                                    // The app's name only without a feed, as in a test's empty container: no build's shell is without one.
                                     destination == TopLevelDestination.Home && reader == null -> HomeScreen(state = withoutFeed)
                                     destination == TopLevelDestination.Home && feed != null && reader != null ->
                                         HomeTimelineRoute(
@@ -200,9 +214,9 @@ fun PubkyApp(
                                     destination == TopLevelDestination.Profile && reader != null ->
                                         UserProfileRoute(reader, reader.viewer, openPost, openProfile, back = null, signOut = signOut, edit = editProfile)
                                     destination == TopLevelDestination.Settings && reader != null && preferences != null ->
-                                        SettingsRoute(preferences, reader, openProfile, signOut, editProfile)
+                                        SettingsRoute(preferences, reader, openProfile, signOut, editProfile, accountDeletion?.let { it::open })
                                     destination == TopLevelDestination.Collections && reader != null && bookmarks != null ->
-                                        CollectionsRoute(reader, bookmarks, navController::openBookmarks, openPost, openProfile)
+                                        CollectionsRoute(reader, bookmarks, collections, navController::openBookmarks, openPost, openProfile)
                                     else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
                                 }
                             }

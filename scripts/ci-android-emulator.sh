@@ -12,13 +12,24 @@
 #   scripts/ci-android-emulator.sh instrument-self TEST_APK PACKAGE
 #                                               # the same for a library's test APK, which holds the library and
 #                                               # instruments itself: PACKAGE is the test APK's own
-#   scripts/ci-android-emulator.sh launch APP_APK PACKAGE   # cold start the app, check it is alive, take a screenshot
+#   scripts/ci-android-emulator.sh features SHRUNK_APK      # the app's features after release's R8: FEATURE_TESTS
+#                                               # against the shrunk build, of which exactly those have to run
+#                                               # and pass, then its testnet run, also when a test failed
+#                                               # (android/README.md, "The features under R8"). Needs what testnet needs
+#   scripts/ci-android-emulator.sh journeys SHRUNK_APK      # the first half of that alone, on any emulator
+#   scripts/ci-android-emulator.sh launch APP_APK PACKAGE   # cold start the app, check that it shows its signed-out
+#                                               # screen and stays alive, take a screenshot
 #   scripts/ci-android-emulator.sh testnet-build            # build the disposable testnet (the crate's tests)
 #   scripts/ci-android-emulator.sh testnet APP_APK TEST_APK # the debug app's account code against that testnet
 #                                               # (app.pubky.testnet, android/README.md): clears the debug app's data
 #                                               # and cuts the emulator off every network but this host's loopback
+#   scripts/ci-android-emulator.sh testnet SHRUNK_APK       # the same for the shrunk build, which holds its tests
+#   scripts/ci-android-emulator.sh upgrade-build DIR        # builds what upgrade installs, the shrunk build three times, into DIR
+#   scripts/ci-android-emulator.sh upgrade DIR              # an update and a recovery build over the data of the version before,
+#                                               # against the testnet (android/README.md, "An update and a recovery build")
 #   scripts/ci-android-emulator.sh step-passed CLASS METHOD OUTPUT  # whether `am instrument -r` ran just that, and it passed
 #   scripts/ci-android-emulator.sh stop         # save logcat, stop the emulator
+#   scripts/ci-android-emulator.sh shows TAG WINDOW         # whether WINDOW, of `uiautomator dump`, has an element with that test tag
 #   scripts/ci-android-emulator.sh crashed PACKAGE LOGCAT   # print PACKAGE's crash records in LOGCAT; true if any
 #
 # Locations (environment):
@@ -51,10 +62,15 @@ IMAGE_PAGE_SIZE="16384"
 AVD_NAME="pubky-ci"
 RUNNER="androidx.test.runner.AndroidJUnitRunner"
 BOOT_TIMEOUT_SECONDS=600
+# The guest's memory in MB, half the runner's 16 GB. With 4096, Android's low-memory killer sometimes stopped up to
+# dozens of processes in the first minutes after boot, now and then the app under test ("Process crashed" before any
+# test ran).
+RAM_MB=8192
 
 sdk="${PUBKY_EMULATOR_SDK:-$HOME/android-emulator-sdk}"
 out="${PUBKY_EMULATOR_OUT:-$PWD/emulator-output}"
 adb="$sdk/platform-tools/adb"
+build_sdk="${ANDROID_HOME:-}"  # the one Gradle builds with, for upgrade-build
 export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk" ANDROID_AVD_HOME="$sdk/avd"
 
 log() { echo "ci-android-emulator: $*" >&2; }
@@ -106,7 +122,7 @@ avd.ini.encoding=UTF-8
 abi.type=x86_64
 hw.cpu.arch=x86_64
 hw.cpu.ncore=2
-hw.ramSize=4096
+hw.ramSize=$RAM_MB
 disk.dataPartition.size=6G
 hw.lcd.width=1080
 hw.lcd.height=2400
@@ -137,11 +153,13 @@ EOF
     "$adb" shell settings put global "$setting" 0
   done
   "$adb" shell input keyevent 82 || true
-  local api abi page
+  local api abi page memory
   api="$("$adb" shell getprop ro.build.version.sdk | tr -d '\r')"
   abi="$("$adb" shell getprop ro.product.cpu.abi | tr -d '\r')"
   page="$("$adb" shell getconf PAGE_SIZE | tr -d '\r')"
-  log "booted in ${waited}s: API $api, ABI $abi, page size $page, image $IMAGE_DIR r8, emulator $EMULATOR_REVISION"
+  memory="$("$adb" shell cat /proc/meminfo | tr -d '\r' | awk '/^MemTotal:/ { print $2 }')"
+  log "booted in ${waited}s: API $api, ABI $abi, page size $page, memory $memory kB, image $IMAGE_DIR r8, \
+emulator $EMULATOR_REVISION"
   [[ "$abi" == x86_64 ]] || die "the emulator's ABI is $abi, not x86_64"
   [[ "$page" == "$IMAGE_PAGE_SIZE" ]] || die "the emulator's page size is $page, not $IMAGE_PAGE_SIZE"
   printf 'api=%s\nabi=%s\npage_size=%s\nimage=%s r8\nemulator=%s\n' "$api" "$abi" "$page" "$IMAGE_DIR" \
@@ -195,29 +213,168 @@ cmd_crashed() {
   grep -F -e "Process: $package, PID:" -e ">>> $package <<<" "$logcat"
 }
 
+# The sign-in screen's test tag (TestTags.SCREEN_SIGN_IN), which AccountRoot hands to the system as a resource ID: so the
+# real app's first screen is recognised from outside the app, without a test APK or a keep rule for one.
+SIGNED_OUT_SCREEN="screen.signIn"
+LAUNCH_TIMEOUT_SECONDS=60
+
+cmd_shows() {
+  [[ $# -eq 2 ]] || die "shows needs TAG WINDOW"
+  grep -F "resource-id=\"$1\"" "$2" > /dev/null
+}
+
+# Dumps what is on the screen to WINDOW. A dump that fails leaves none behind, on the device or here.
+window_shows() {
+  local window="$2" on_device=/data/local/tmp/pubky-window.xml
+  rm -f "$window"
+  timeout 30 "$adb" shell "rm -f $on_device; uiautomator dump $on_device > /dev/null 2>&1; cat $on_device" > "$window" 2> /dev/null || return 1
+  cmd_shows "$1" "$window"
+}
+
 cmd_launch() {
   [[ $# -eq 2 ]] || die "launch needs APP_APK PACKAGE"
-  local apk="$1" package="$2" pid
+  local apk="$1" package="$2" pid shown=""
   "$adb" install -r -t "$apk" > /dev/null
   "$adb" shell am force-stop "$package"
   "$adb" logcat -c
   "$adb" shell am start -W -n "$package/app.pubky.MainActivity" | tr -d '\r' | tee "$out/launch-$package.txt"
   sleep 5
+  if within "$LAUNCH_TIMEOUT_SECONDS" window_shows "$SIGNED_OUT_SCREEN" "$out/launch-$package-window.xml"; then shown=yes; fi
   pid="$("$adb" shell pidof "$package" | tr -d '\r')" || true  # empty when it died; reported below, after the logs
   "$adb" exec-out screencap -p > "$out/launch-$package.png"
   "$adb" logcat -d > "$out/launch-$package-logcat.txt"  # the whole log, kept for the artifact
-  [[ -n "$pid" ]] || die "$package is not running 5 s after launch (see $out/launch-$package-logcat.txt)"
+  [[ -n "$pid" ]] || die "$package is not running after its launch (see $out/launch-$package-logcat.txt)"
   if cmd_crashed "$package" "$out/launch-$package-logcat.txt" >&2; then
     die "$package crashed at launch (see $out/launch-$package-logcat.txt)"
   fi
-  log "$package is running (pid $pid); screenshot $out/launch-$package.png"
+  [[ -n "$shown" ]] || die "$package does not show $SIGNED_OUT_SCREEN (see $out/launch-$package.png and -window.xml)"
+  log "$package is running (pid $pid) and shows $SIGNED_OUT_SCREEN; screenshot $out/launch-$package.png"
+}
+
+# --- The features under R8 -----------------------------------------------------------------------------------------
+
+SHRUNK_APP="app.pubky.mobile.shrunk"
+# CLASS or CLASS#METHOD of src/androidTest and src/androidTestDebug, without the leading "app.pubky.": what behind the
+# sign-in screen reads or writes something, calls the crate or a library, or keeps something. Not every test, which would
+# take half an hour: large text, layouts and most repeated failures are left to the debug run.
+FEATURE_TESTS=(
+  # The account: its screens, the wallets, the links back, the encrypted records with Keystore keys, migration's screen.
+  account.AccountJourneyTest
+  account.RealAccountTest
+  account.AccountFeedJourneyTest
+  auth.WalletHandoffTest
+  auth.AuthCallbackDeliveryTest
+  session.EncryptedStoresKeystoreTest
+  migration.MigrationScreenTest#confirmStartsTheUpdateOrSignsOut
+  migration.MigrationScreenTest#runningShowsTheStepTheCountAndWhetherItGoesOnFromBefore
+  migration.MigrationScreenTest#everyBlockedReasonSaysWhatToDoAndCanBeRetriedOrLeft
+  migration.MigrationScreenTest#theSummarySaysWhatWasLeftOutAndOnlyGoesOn
+  # Signing up, with libphonenumber's rules, and the onboarding.
+  signup.SignupJourneyTest#aNewUserSignsUpWithRingAfterOneWrongCode
+  signup.SignupJourneyTest#aKilledProcessKeepsOnlyTheInviteCode
+  onboarding.OnboardingJourneyTest#aNewAccountCreatesItsProfileFollowsPeopleAndIsWelcomedAtHome
+  # Writing, with drafts, attachments, articles and covers.
+  compose.ComposerJourneyTest
+  compose.AttachmentsJourneyTest
+  compose.ArticleJourneyTest#anArticleWithACoverIsPublishedShownAtOnceAndEdited
+  compose.ArticleJourneyTest#aDraftComesBackAsAnArticleWithoutItsCover
+  collections.CoverPickerTest
+  collections.NewCollectionJourneyTest#theFirstCollectionIsMadeWithACoverAfterARefusalAndItsPageOpens
+  # The files themselves: pictures without their metadata, videos cleaned, staging and hashing.
+  attachments.PicturePreparerTest
+  attachments.StagedUploadTest
+  attachments.StagingTest#aPictureOfTheMediaStoreIsStaged
+  attachments.VideoCleanerOnDeviceTest
+  profile.DeviceAvatarToolsTest
+  profile.EditProfileJourneyTest#aPickedAvatarIsCroppedUploadedWithoutItsPlaceAndShownOnTheViewersPosts
+  # Media3.
+  media.PlaybackJourneyTest#aVideoPlaysInItsCardToItsEndAndNothingIsRequestedBefore
+  media.PlaybackJourneyTest#anAudioFilePlaysAndPausesAndStartingAnotherPausesIt
+  media.PlaybackJourneyTest#aFileThatIsBrokenOrRefusedSaysSoAndIsTriedAgainOnlyByPlay
+  media.PlaybackJourneyTest#aFileOfKnownLengthGoesOnFromWhereItBrokeOffToItsEnd
+  # Preferences, recent searches, read marks, saved feeds.
+  settings.SettingsJourneyTest#everyNotificationIsOneSwitchThatSaysItsStateAndIsStored
+  settings.SettingsJourneyTest#aSwitchThatDidNotReachTheHomeserverStaysAndIsSentAtTheNextSync
+  settings.SettingsJourneyTest#mutedUsersAreNamedOpenTheirProfileAndCanBeUnmuted
+  search.SearchJourneyTest#aTextFindsPostsOneOpensAndBackReturnsToThePlaceAndTheSearchIsRememberedUntilCleared
+  search.SearchJourneyTest#aHolderRebuiltAfterProcessDeathReturnsToTheTextAndThePlace
+  notifications.NotificationsJourneyTest#theBadgeGoesWhenTheListIsShownWhileWhatWasNewKeepsItsDot
+  notifications.NotificationsJourneyTest#aFilterShowsOneTypeAndPagesOnUntilItFindsSome
+  notifications.NotificationsJourneyTest#aRowOpensItsPostOrProfileAndADeletedPostNothing
+  notifications.NotificationsJourneyTest#theTabAndTheFilterSurviveARotationAndTheEndOfTheProcess
+  feeds.SavedFeedsJourneyTest#aSavedFeedListsItsPostsAndLeavesTheDrawersFilterForItsOwnTab
+  feeds.SavedFeedWritesJourneyTest#aFeedIsCreatedAfterAFailureThenRenamedAndDeleted
+  # The support desk's forms, and the account's deletion.
+  support.FeedbackJourneyTest
+  support.ReportJourneyTest#aReportIsRefusedOnceThenSentAndCopyrightLeadsToTheWebsForm
+  deletion.DeleteAccountJourneyTest#cancelledFirstAndThenDeletedWithARetryOnANarrowPhoneAtTwiceTheTextSize
+)
+
+# The tests FEATURE_TESTS stands for, CLASS#METHOD a line. A class's are read from its source, not from the APK: R8 may have
+# taken a test out of a class that kept its name, and the runner says nothing about a test it does not find.
+selected_tests() {
+  local name class source sources
+  sources="$(cd "$(dirname "${BASH_SOURCE[0]}")/../android/app/src" && pwd)"
+  for name in "${FEATURE_TESTS[@]}"; do
+    class="app.pubky.${name%%#*}"
+    source="$(find "$sources"/androidTest*/kotlin -path "*/${class//.//}.kt")"
+    [[ -f "$source" ]] || die "not one source file for $class: ${source:-none}"
+    if [[ "$name" == *#* ]]; then echo "$class#${name#*#}"; continue; fi
+    awk -v class="$class" '
+      /^[[:space:]]*@Test/ { test = 1 }
+      test && match($0, /fun [A-Za-z0-9_]+\(/) { print class "#" substr($0, RSTART + 4, RLENGTH - 5); test = 0 }' "$source"
+  done
+}
+
+# How each test in OUTPUT, of `am instrument -r`, ended: CLASS#METHOD a line, and after it the code of one that did not pass
+# (-1 and -2 failed, -3 ignored, -4 gave up on an assumption). A status without a test's name is a measurement a test sends.
+ended_tests() {
+  awk '
+    /^INSTRUMENTATION_STATUS: class=/ { class = substr($0, length("INSTRUMENTATION_STATUS: class=") + 1) }
+    /^INSTRUMENTATION_STATUS: test=/ { test = substr($0, length("INSTRUMENTATION_STATUS: test=") + 1) }
+    /^INSTRUMENTATION_STATUS_CODE: / {
+      if (test != "" && $2 != 1) print class "#" test ($2 == 0 ? "" : " ended with " $2)
+      class = test = ""
+    }' "$1"
+}
+
+cmd_journeys() {
+  [[ $# -eq 1 ]] || die "journeys needs SHRUNK_APK"
+  local selected ended names output="$out/instrument-$SHRUNK_APP.txt"
+  mkdir -p "$out"
+  selected="$(selected_tests | LC_ALL=C sort)"
+  names="$(printf ',app.pubky.%s' "${FEATURE_TESTS[@]}")"
+  "$adb" install -r -t "$1" > /dev/null
+  log "running $(wc -l <<< "$selected") tests in $SHRUNK_APP"
+  "$adb" shell am instrument -w -r -e class "${names#,}" "$SHRUNK_APP/$RUNNER" | tr -d '\r' | tee "$output"
+  ended="$(ended_tests "$output" | LC_ALL=C sort)"
+  # "<" was selected and did not pass, ">" is what ended otherwise.
+  diff <(echo "$selected") <(echo "$ended") >&2 || die "not exactly the selected tests ran and passed (see $output)"
+  if grep -q "Process crashed\|INSTRUMENTATION_FAILED\|INSTRUMENTATION_ABORTED\|FAILURES!!!" "$output" \
+      || ! grep -qx "INSTRUMENTATION_CODE: -1" "$output"; then
+    die "the run did not end well (see $output)"
+  fi
+  log "passed: exactly the $(wc -l <<< "$selected") selected tests"
+}
+
+cmd_features() {
+  [[ $# -eq 1 ]] || die "features needs SHRUNK_APK"
+  local failed=""
+  # Each as a run of this script, so that one's failure neither hides the other's nor turns `set -e` off inside it.
+  "$BASH" "${BASH_SOURCE[0]}" journeys "$1" || failed+=" the journeys;"
+  "$BASH" "${BASH_SOURCE[0]}" testnet "$1" || failed+=" the account against the testnet;"
+  [[ -z "$failed" ]] || die "failed under R8:$failed see above and $out"
 }
 
 # --- The account against a testnet ---------------------------------------------------------------------------------
 
-TESTNET_APP="app.pubky.mobile.debug"
+DEBUG_APP="app.pubky.mobile.debug"
 TESTNET_CLASS="app.pubky.testnet.TestnetAccountTest"
 TESTNET_RUNNER="app.pubky.testnet.TestnetRunner"
+# The one step of another class, and with another application, the release build's.
+APPLICATION_STEP="theAccountOutlivesItsActivity"
+APPLICATION_CLASS="app.pubky.testnet.PubkyApplicationTest"
+APPLICATION_RUNNER="app.pubky.testnet.ReleaseApplicationRunner"
 TESTNET_SERVICE="auth::testnet::networking::device::serve"
 # The test methods, one process each. A name after "+" goes on from what the step before it left on the device; the
 # others start a chain, on a device with no data of the app's.
@@ -232,6 +389,9 @@ TESTNET_STEPS=(
   signIn +followAndUnfollow +tagAndUntag +postWithFiles +lostAnswersWithFiles +refusedPostTakesItsFilesBack +oldFilesOfADeletedPost
   onboardingTakesTheProfileThatIsThere +onboardingEndsInHome +homeAfterTheOnboarding
   signIn +signOut
+  deleteAccount
+  migratesOldData
+  "$APPLICATION_STEP"
 )
 
 cmd_testnet_build() {
@@ -296,7 +456,7 @@ within() {
 # Not grep -q, here and below: it ends at the first match, and pipefail makes the broken pipe before it a failure.
 no_default_network() { quick_device shell dumpsys connectivity | tr -d '\r' | grep -x 'Active default network: none' > /dev/null; }
 # The device has to say so: no answer is not "gone".
-app_is_gone() { [[ "$(quick_device shell "pidof $TESTNET_APP || echo gone" | tr -d '\r')" == gone ]]; }
+app_is_gone() { [[ "$(quick_device shell "pidof $app || echo gone" | tr -d '\r')" == gone ]]; }
 service_ended() { ! kill -0 "$service" 2> /dev/null; }
 
 testnet_cleanup() {
@@ -310,7 +470,7 @@ testnet_cleanup() {
   [[ -n "${postgres:-}" ]] && "$postgres/pg_ctl" -D "$work/pg" -m immediate -w -t 20 stop > /dev/null
   [[ -n "${work:-}" ]] && rm -rf "$work"
   if [[ -n "${serial:-}" ]]; then
-    quick_device shell am force-stop "$TESTNET_APP"
+    quick_device shell am force-stop "$app"
     quick_device reverse --remove-all
     quick_device shell svc wifi enable
     quick_device shell svc data enable
@@ -325,6 +485,7 @@ free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1
 # and inbox.
 start_testnet() {
   local binary port name value
+  control="" gate="" pkarr_relay="" inbox=""
   binary="$(cat "$out/testnet-binary.txt" 2> /dev/null)" && [[ -x "$binary" ]] || die "run '$0 testnet-build' first"
   # shellcheck disable=SC2012  # version directories
   local bin="${PUBKY_POSTGRES_BIN:-$(ls -d /usr/lib/postgresql/*/bin 2> /dev/null | sort -V | tail -1)}"
@@ -332,37 +493,45 @@ start_testnet() {
   "$bin/initdb" -D "$work/pg" -U postgres -A trust > /dev/null
   port="$(free_port)"
   postgres="$bin"  # from here there is a cluster to stop
-  "$bin/pg_ctl" -D "$work/pg" -l "$out/testnet-postgres.log" -w -t 60 \
+  "$bin/pg_ctl" -D "$work/pg" -l "$logs-postgres.log" -w -t 60 \
     -o "-c listen_addresses=127.0.0.1 -p $port -k $work -c fsync=off" start > /dev/null
   "$bin/createuser" -h 127.0.0.1 -p "$port" -U postgres --createdb runner
 
   mkfifo "$work/stdin"
   TEST_PUBKY_CONNECTION_STRING="postgres://runner@127.0.0.1:$port/postgres" PUBKY_DEVICE_TESTNET_OUT="$work/testnet" \
-    "$binary" --ignored --exact "$TESTNET_SERVICE" --nocapture < "$work/stdin" > "$out/testnet.log" 2>&1 &
+    "$binary" --ignored --exact "$TESTNET_SERVICE" --nocapture < "$work/stdin" > "$logs.log" 2>&1 &
   service=$!
   exec {service_stdin}> "$work/stdin"  # held open for as long as this script runs
   service_is_up() { [[ -f "$work/testnet" ]] || service_ended; }
-  within 60 service_is_up && [[ -f "$work/testnet" ]] || { tail -30 "$out/testnet.log" >&2; die "the testnet did not start"; }
+  within 60 service_is_up && [[ -f "$work/testnet" ]] || { tail -30 "$logs.log" >&2; die "the testnet did not start"; }
   while IFS='=' read -r name value; do
     case "$name" in control | gate | pkarr_relay | inbox) printf -v "$name" %s "$value" ;; esac
   done < "$work/testnet"
 }
 
 cmd_testnet() {
-  [[ $# -eq 2 ]] || die "testnet needs APP_APK TEST_APK"
-  local step method output ended count=0 failed=0 broken="" port
-  local control="" gate="" pkarr_relay="" inbox=""  # start_testnet sets them
+  [[ $# -eq 1 || $# -eq 2 ]] || die "testnet needs APP_APK TEST_APK, or SHRUNK_APK"
+  local apk
+  # Not local: testnet_cleanup reads them when the script exits.
+  if [[ $# -eq 2 ]]; then
+    app="$DEBUG_APP" tests="$DEBUG_APP.test" logs="$out/testnet"
+  else
+    app="$SHRUNK_APP" tests="$SHRUNK_APP" logs="$out/shrunk-testnet"
+  fi
+  open_testnet
+  for apk in "$@"; do device install -r -t "$apk" > /dev/null; done
+  require_runners
+  run_steps "${TESTNET_STEPS[@]}"
+}
+
+# The testnet, and the emulator with no way to anything else. For $app, whose steps run_steps then runs.
+open_testnet() {
+  local port
   serial="$(testnet_device)"
   mkdir -p "$out"
   work="$(mktemp -d)"
   trap testnet_cleanup EXIT
   start_testnet
-
-  device install -r -t "$1" > /dev/null
-  device install -r -t "$2" > /dev/null
-  device shell pm list instrumentation | tr -d '\r' \
-    | grep -x "instrumentation:$TESTNET_APP.test/$TESTNET_RUNNER (target=$TESTNET_APP)" > /dev/null \
-    || die "no instrumentation $TESTNET_RUNNER targets $TESTNET_APP"
   # The same port numbers on the device: the homeserver's record names 127.0.0.1 and the gate's.
   for port in "$control" "$gate" "$(url_port "$pkarr_relay")" "$(url_port "$inbox")"; do
     device reverse "tcp:$port" "tcp:$port" > /dev/null
@@ -371,39 +540,131 @@ cmd_testnet() {
   device shell svc wifi disable
   device shell svc data disable
   within 30 no_default_network || die "the emulator still has a network"
+}
 
-  for step in "${TESTNET_STEPS[@]}"; do
+require_runners() {
+  local runner
+  for runner in "$TESTNET_RUNNER" "$APPLICATION_RUNNER"; do
+    device shell pm list instrumentation | tr -d '\r' \
+      | grep -x "instrumentation:$tests/$runner (target=$app)" > /dev/null || die "no instrumentation $runner targets $app"
+  done
+}
+
+# TESTNET_STEPS or UPGRADE_STEPS, which says what a step is.
+run_steps() {
+  local step method output ended count=0 failed=0 broken="" class runner
+  for step in "$@"; do
+    case "$step" in
+      new:* | over:* | refused:*) "install_${step%%:*}" "${step#*:}"; continue ;;
+    esac
     method="${step#+}"
-    device shell am force-stop "$TESTNET_APP"
-    within 10 app_is_gone || die "$TESTNET_APP is still running"
+    class="$TESTNET_CLASS" runner="$TESTNET_RUNNER"
+    if [[ "$method" == "$APPLICATION_STEP" ]]; then class="$APPLICATION_CLASS" runner="$APPLICATION_RUNNER"; fi
+    device shell am force-stop "$app"
+    within 10 app_is_gone || die "$app is still running"
     if [[ "$step" == +* ]]; then
       if [[ -n "$broken" ]]; then
-        echo "NOT RUN  $method (after $broken)" | tee -a "$out/testnet-steps.txt"
+        echo "NOT RUN  $method (after $broken)" | tee -a "$logs-steps.txt"
         continue
       fi
     else
       broken=""
-      device shell pm clear "$TESTNET_APP" | grep Success > /dev/null || die "could not clear $TESTNET_APP"
+      device shell pm clear "$app" | grep Success > /dev/null || die "could not clear $app"
     fi
     count=$((count + 1))  # not inside $(…), whose changes are lost
-    output="$out/testnet-$(printf '%02d' "$count")-$method.txt"
+    output="$logs-$(printf '%02d' "$count")-$method.txt"
     ended=0
-    device shell am instrument -w -r -e class "$TESTNET_CLASS#$method" \
+    device shell am instrument -w -r -e class "$class#$method" \
       -e testnetControl "$control" -e testnetPkarrRelay "$pkarr_relay" -e testnetInbox "$inbox" \
-      "$TESTNET_APP.test/$TESTNET_RUNNER" > "$output" 2>&1 || ended=$?
+      "$tests/$runner" > "$output" 2>&1 || ended=$?
     # Both: a run that was cut off or lost its device after a passing result did not end well.
-    if (( ended == 0 )) && cmd_step_passed "$TESTNET_CLASS" "$method" "$output"; then
-      echo "PASS     $method" | tee -a "$out/testnet-steps.txt"
+    if (( ended == 0 )) && cmd_step_passed "$class" "$method" "$output"; then
+      echo "PASS     $method" | tee -a "$logs-steps.txt"
     else
-      echo "FAIL     $method (adb ended with $ended)" | tee -a "$out/testnet-steps.txt"
+      echo "FAIL     $method (adb ended with $ended)" | tee -a "$logs-steps.txt"
       sed -n '/stack=/,/^INSTRUMENTATION_STATUS: /p' "$output" | head -15 || true  # head may close the pipe early
       grep -m1 "Process crashed" "$output" || true
       broken="$method"
       failed=1
     fi
   done
-  (( failed == 0 )) || die "the account's testnet run failed (see $out/testnet-*.txt)"
+  (( failed == 0 )) || die "not every step passed (see $logs-*.txt)"
   log "every step passed"
+}
+
+# --- An update and a recovery build --------------------------------------------------------------------------------
+
+# Versions A, B and C of the shrunk build, from the directory upgrade-build filled: B has a higher version number than A and other names
+# from R8, C is A again with a number above B's. "new:" installs one on a device that has none, "over:" one over the version there,
+# with its data, and "refused:" is one the system must not take, being older. The rest are test methods, as in TESTNET_STEPS.
+# The first two chains update while the wallet has the sign-in, the last one with every store filled.
+UPGRADE_STEPS=(
+  new:a pendingBeforeKill over:b +approvedAfterKill
+  pendingBeforeKill over:c +approvedAfterKill
+  new:a signIn +fillsEveryStore
+  over:b refused:a +findsWhatTheVersionBeforeLeft
+  over:c +findsWhatTheVersionBeforeLeft
+)
+
+cmd_upgrade_build() {
+  [[ $# -eq 1 ]] || die "upgrade-build needs a directory"
+  [[ -n "$build_sdk" ]] || die "upgrade-build needs ANDROID_HOME, as any Gradle build does"
+  local dir outputs
+  mkdir -p "$1"
+  dir="$(cd "$1" && pwd)"
+  cd "$(dirname "${BASH_SOURCE[0]}")/../android"
+  outputs=app/build/outputs
+  build_version() {
+    local name="$1"
+    shift
+    env -u ANDROID_SDK_ROOT ANDROID_HOME="$build_sdk" ./gradlew --stacktrace :app:assembleShrunk "$@"
+    cp "$outputs/apk/shrunk/app-shrunk.apk" "$dir/$name.apk"
+    cp "$outputs/mapping/shrunk/mapping.txt" "$dir/$name-mapping.txt"
+  }
+  build_version b -Ppubky.shrunkVersionCode=2 -Ppubky.shrunkNames=other
+  build_version c -Ppubky.shrunkVersionCode=3
+  build_version a  # last: the build's own output is then what it is without this
+}
+
+# What the device has installed of $app.
+version_code() {
+  device shell dumpsys package "$app" | tr -d '\r' | awk '
+    match($0, /versionCode=[0-9]+/) && code == "" { code = substr($0, RSTART + 12, RLENGTH - 12) }
+    END { print code }'
+}
+
+install_new() {
+  device uninstall "$app" > /dev/null 2>&1 || true  # there may be none
+  device install -t "$upgrade_dir/$1.apk" > /dev/null || die "version $1 was not installed"
+  require_runners
+  echo "NEW      $1, version $(version_code)" | tee -a "$logs-steps.txt"
+}
+
+install_over() {
+  local before after
+  before="$(version_code)"
+  device install -r -t "$upgrade_dir/$1.apk" > /dev/null || die "version $1 was not installed over version $before"
+  after="$(version_code)"
+  [[ -n "$before" && -n "$after" ]] && (( after > before )) || die "$1 is version '$after', which is not above '$before'"
+  echo "OVER     $1, version $after over version $before" | tee -a "$logs-steps.txt"
+}
+
+install_refused() {
+  local before answer
+  before="$(version_code)"
+  if answer="$(device install -r -t "$upgrade_dir/$1.apk" 2>&1)"; then die "the system took the older $1 over version $before"; fi
+  [[ "$answer" == *INSTALL_FAILED_VERSION_DOWNGRADE* ]] || die "$1 was refused, but not for its version: $answer"
+  [[ "$(version_code)" == "$before" ]] || die "version $before is not there any more"
+  echo "REFUSED  $1 over version $before, as an older one" | tee -a "$logs-steps.txt"
+}
+
+cmd_upgrade() {
+  [[ $# -eq 1 ]] || die "upgrade needs the directory upgrade-build filled"
+  python3 -I "$(dirname "${BASH_SOURCE[0]}")/android_rust.py" check-upgrade "$1" || die "the builds in $1 are not what the run needs"
+  # Not local, as in cmd_testnet.
+  upgrade_dir="$1" app="$SHRUNK_APP" tests="$SHRUNK_APP" logs="$out/upgrade"
+  open_testnet
+  run_steps "${UPGRADE_STEPS[@]}"
 }
 
 url_port() { sed -E 's|^http://127\.0\.0\.1:([0-9]+).*$|\1|' <<< "$1"; }
@@ -422,7 +683,7 @@ cmd_stop() {
   fi
 }
 
-[[ $# -ge 1 ]] || { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 command="$1"
 shift
 case "$command" in
@@ -430,12 +691,17 @@ case "$command" in
   start) cmd_start "$@" ;;
   instrument) cmd_instrument "$@" ;;
   instrument-self) cmd_instrument_self "$@" ;;
+  features) cmd_features "$@" ;;
+  journeys) cmd_journeys "$@" ;;
   launch) cmd_launch "$@" ;;
   stop) cmd_stop "$@" ;;
+  shows) cmd_shows "$@" ;;
   crashed) cmd_crashed "$@" ;;
   testnet-build) cmd_testnet_build "$@" ;;
   testnet) cmd_testnet "$@" ;;
+  upgrade-build) cmd_upgrade_build "$@" ;;
+  upgrade) cmd_upgrade "$@" ;;
   step-passed) cmd_step_passed "$@" ;;
-  -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  -h|--help) sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command: $command (see --help)" ;;
 esac

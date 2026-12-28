@@ -32,6 +32,9 @@ object TestTags {
     val HOME_PAGING_ERROR = HOME.pagingError
     val HOME_PAGING_RETRY = HOME.pagingRetry
 
+    /** The app's name in Home's top bar, a button there, and in Hot's. */
+    const val TOP_BAR_TITLE = "topBar.title"
+
     // Home's filters: the button, the drawer, what dims the list beside it, a section's title and an option in it.
     const val HOME_FILTERS_BUTTON = "home.filters"
     const val HOME_COMPOSE = "home.compose"
@@ -107,6 +110,7 @@ object TestTags {
     const val POST_TEXT = "post.text"
     const val POST_TOMBSTONE = "post.tombstone"
     const val POST_REPOST_PREVIEW = "post.repostPreview"
+    const val POST_LINK_PREVIEW = "post.linkPreview"
 
     /** The text of the post in a preview: a reposted post's, or a parent's. */
     const val POST_PREVIEW_TEXT = "post.previewText"
@@ -131,6 +135,13 @@ object TestTags {
     const val SAVE_BOOKMARKS = "save.bookmarks"
     const val SAVE_NOTICE = "save.notice"
 
+    /** The row of the viewer's collection [id], by its post's id. */
+    fun saveCollection(id: String): String = "save.collection.$id"
+    const val SAVE_LOADING = "save.loading"
+    const val SAVE_LOAD_MORE = "save.loadMore"
+    const val SAVE_NEW_NAME = "save.newCollectionName"
+    const val SAVE_NEW_CREATE = "save.newCollectionCreate"
+
     // Collections and, opened from its card, Bookmarks (iOS's identifiers).
     const val COLLECTIONS_LIST = "collections.list"
     const val COLLECTIONS_MINE = "collections.mine"
@@ -145,6 +156,26 @@ object TestTags {
     const val COLLECTION_ITEMS = "collection.items"
     const val COLLECTION_FOLLOW = "collection.follow"
     const val FOLLOW_NOTICE = "collection.notice"
+    const val COLLECTION_DELETE = "collection.delete"
+    const val COLLECTION_DELETE_CONFIRM = "collection.deleteConfirm"
+    const val COLLECTION_DELETE_CANCEL = "collection.deleteCancel"
+
+    // New Collection: its two controls on the destination, the intro and the form.
+    const val COLLECTIONS_NEW = "collections.new"
+    const val COLLECTIONS_NEW_BUTTON = "collections.newButton"
+    const val COLLECTIONS_NEW_SHEET = "collections.newSheet"
+    const val COLLECTIONS_INTRO_CONTINUE = "collections.intro.continue"
+    const val COLLECTIONS_INTRO_CANCEL = "collections.intro.cancel"
+    const val COLLECTION_FORM_NAME = "collectionForm.name"
+    const val COLLECTION_FORM_DESCRIPTION = "collectionForm.description"
+    fun collectionFormLayout(wire: String): String = "collectionForm.layout.$wire"
+    const val COLLECTION_FORM_ADD_IMAGE = "collectionForm.addImage"
+    const val COLLECTION_FORM_REMOVE_IMAGE = "collectionForm.removeImage"
+    const val COLLECTION_FORM_COVER = "collectionForm.cover"
+    const val COLLECTION_FORM_COVER_ERROR = "collectionForm.coverError"
+    const val COLLECTION_FORM_ERROR = "collectionForm.error"
+    const val COLLECTION_FORM_SAVE = "collectionForm.save"
+    const val COLLECTION_FORM_CANCEL = "collectionForm.cancel"
 
     const val BOOKMARKS_CARD = "collections.bookmarks"
     const val SCREEN_BOOKMARKS = "screen.bookmarks"
@@ -155,6 +186,9 @@ object TestTags {
     fun tagChip(label: String): String = "tag.$label"
 
     const val TAG_ADD = "tag.add"
+
+    /** The chips of a collection on its own page, on one row. */
+    const val TAG_ROW = "tagRow"
     const val TAG_FIELD = "tag.addField"
     const val TAG_CANCEL = "tag.cancel"
     val TAG_LIST = ListTags("tag.panel")
@@ -239,6 +273,10 @@ object TestTags {
     const val PROFILE_BACK = "profile.back"
     const val PROFILE_OVERVIEW = "profile.overview"
     const val PROFILE_AVATAR = "profile.avatar"
+
+    /** The picture enlarged, and the dimmed profile around it. */
+    const val PROFILE_AVATAR_ENLARGED = "profile.avatar.zoom"
+    const val PROFILE_AVATAR_BACKDROP = "profile.avatar.zoomBackdrop"
     const val PROFILE_NAME = "profile.name"
     const val PROFILE_PUBKY = "profile.pubky"
     const val PROFILE_FOLLOWERS = "profile.followers"
@@ -348,6 +386,7 @@ object TestTags {
     const val COMPOSER_KEEP_EDITING = "composer.keepEditing"
     const val COMPOSER_PARENT = "composer.parent"
     const val COMPOSER_REPOST_PREVIEW = "composer.repostPreview"
+    const val COMPOSER_PARENT_VIDEO = "composer.parent.video"
     const val COMPOSER_EDIT_ATTACHMENTS = "composer.editAttachments"
 
     const val COMPOSER_ADD_IMAGE = "composer.photoButton"
@@ -480,6 +519,10 @@ object TestTags {
     const val TAB_COLLECTIONS = "bottomBar.collections"
     const val TAB_SETTINGS = "bottomBar.settings"
     const val TAB_PROFILE = "bottomBar.profile"
+
+    /** The viewer's picture on Profile's item, and the ring around it while Profile is selected. */
+    const val TAB_PROFILE_AVATAR = "bottomBar.profile.avatar"
+    const val TAB_PROFILE_RING = "bottomBar.profile.ring"
 
     // The first screen of each destination.
     const val SCREEN_HOME = "screen.home"

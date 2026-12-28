@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.pubky.R
 import app.pubky.compose.LocalOwnPosts
+import app.pubky.linkpreview.LinkPreviewCard
+import app.pubky.linkpreview.previewedLink
 import app.pubky.moderation.LocalProtections
 import app.pubky.moderation.Protections
 import app.pubky.nexus.EmbeddedPost
@@ -101,6 +103,8 @@ fun PostCard(
  * that open the composer, and the card has the "More" menu ([PostMenu]); the count of tags opens and closes their panel ([PostTags]). Elsewhere all three are plain figures. The
  * save pill opens the "Save post" sheet ([app.pubky.bookmarks.SaveSheet]).
  *
+ * Its first web link has a card of its own under the rest ([LinkPreviewCard]). That link is among the actions its text brings, so the card adds none.
+ *
  * An article shows [ArticleCard] in place of its text, attachments and reposted post (its own screen draws it with [ArticleTop] instead); a
  * collection is a card of its own, [CollectionCard]. One whose content is malformed is shown as any post is, its content as text.
  *
@@ -111,7 +115,7 @@ fun PostCard(
  * no opening of itself.
  *
  * The card is one accessibility item whose text is one list in the order the card is drawn: the repost line, the author,
- * the date and time, the text, the reposted post (its author, date and time and text), the attachments, each tag and the
+ * the date and time, the text, the reposted post (its author, date and time and text), the attachments, the link's card, each tag and the
  * counts. The parts drawn as figures and icons (the age, a tag, the counts) give that list a phrase ([spokenText]) rather
  * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
  * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
@@ -159,7 +163,7 @@ private fun ShownPostCard(
         if (blurred) {
             ModeratedCollection(post.id, modifier) { protections.reveal(post.id) }
         } else {
-            OwnCollection(collection, post, now, modifier, openPost.takeUnless { isExpanded }, openProfile, collectionActions)
+            OwnCollection(collection, post, now, modifier, openPost.takeUnless { isExpanded }, openProfile, isExpanded, collectionActions)
         }
         return
     }
@@ -180,7 +184,8 @@ private fun ShownPostCard(
     // Of a repost of the viewer's own whose original is gone, only the card and its menu are left.
     val target = if (deleted) null else actionTarget(post, viewer, textCache)
     val tagging = rememberPostTagging(target)
-    val linkLimit = MAX_LINK_ACTIONS - files.size - playables.mostActions - tagging.actionCount - pills.savingActionCount
+    val collectionTagging = rememberPostTagging(embedded.takeIf { originalBody is ShownBody.Collection }, isCollection = true)
+    val linkLimit = MAX_LINK_ACTIONS - files.size - playables.mostActions - tagging.actionCount - collectionTagging.actionCount - pills.savingActionCount
     val texts = listOfNotNull(body?.text, originalBody?.text)
     val linkActions = rememberLinkActions(texts, links, mentionNames, author, linkLimit, reachesAll = isExpanded)
     val mediaActions = rememberMediaActions(media, originalMedia, files, isExpanded) + playbackActions(playables)
@@ -188,7 +193,7 @@ private fun ShownPostCard(
         setOf(author.pubky) + linkActions(texts, links, author = author, limit = linkLimit).mapNotNull { (it.link as? PostLink.Profile)?.pubky }
     }
     val resources = LocalResources.current
-    val pillActions = pillActions(pills.takeIf { target != null }, tagging) + menuAction(menu.takeUnless { deleted })
+    val pillActions = pillActions(pills.takeIf { target != null }, tagging) + pillActions(pills = null, collectionTagging) + menuAction(menu.takeUnless { deleted })
     val actions = buildList {
         if (openAuthor != null) add(CustomAccessibilityAction(openAuthorLabel) { openAuthor(); true })
         if (openOriginal != null && original != opened) add(CustomAccessibilityAction(openOriginalLabel) { openOriginal(); true })
@@ -245,12 +250,13 @@ private fun ShownPostCard(
                     now = now,
                     open = openOriginal,
                     reveal = if (originalBlurred) revealOf(protections, embedded) else null,
-                ) { PreviewBody(it, originalBody, now, originalMedia, openOriginalOwner, mentionNames, links) }
+                ) { PreviewBody(it, originalBody, now, originalMedia, openOriginalOwner, mentionNames, links, tagging = collectionTagging, openProfile = openProfile) }
             }
             val attached = post.details.attachments.orEmpty().size
             if (!blurred && article == null) {
                 if (post.attachments.isNotEmpty()) PostMedia(post.attachments, media, showsAll = isExpanded) else if (attached > 0) AttachmentCount(attached)
             }
+            previewedLink(post, protections, textCache)?.let { LinkPreviewCard(it, links) }
         }
         if (isExpanded) Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
         if (target != null) {
@@ -276,7 +282,7 @@ private fun ModeratedCollection(id: String, modifier: Modifier, reveal: () -> Un
     ) { ModeratedContent(COLLECTION, reveal) }
 }
 
-/** A collection's own card: one item and one button, as any card, that offers its owner's profile as an action. */
+/** A collection's own card: one item and one button, as any card, that offers its tags and its owner's profile as actions. */
 @Composable
 private fun OwnCollection(
     collection: CollectionContent,
@@ -285,11 +291,17 @@ private fun OwnCollection(
     modifier: Modifier,
     openPost: ((PostLink.Post) -> Unit)?,
     openProfile: ((PostLink.Profile) -> Unit)?,
+    isHero: Boolean,
     actionRow: (@Composable () -> Unit)?,
 ) {
     val openOwner = ownerOf(post, openProfile)
     val resources = LocalResources.current
-    val actions = buildList { ownerAction(post, openOwner, emptySet(), resources, this) }
+    val tagging = rememberPostTagging(post, isCollection = true)
+    val tagActions = pillActions(pills = null, tagging)
+    val actions = buildList {
+        addAll(tagActions)
+        ownerAction(post, openOwner, emptySet(), resources, this)
+    }
     Box(
         modifier
             .fillMaxWidth()
@@ -303,7 +315,7 @@ private fun OwnCollection(
                     Modifier.clickable(onClickLabel = stringResource(R.string.post_a11y_open), role = Role.Button) { openPost(post.link) }
                 },
             ),
-    ) { CollectionCard(collection, post, now, openOwner, actions = actionRow) }
+    ) { CollectionCard(collection, post, now, openOwner, tagging = tagging, openProfile = openProfile, isHero = isHero, actions = actionRow) }
 }
 
 private fun ownerOf(post: TimelinePost, openProfile: ((PostLink.Profile) -> Unit)?): (() -> Unit)? =
@@ -505,7 +517,7 @@ internal fun RepostedPost(original: TimelinePost, mentionNames: MentionNames?, t
     val blurred = LocalProtections.current.isBlurred(original.id, original.post.tags)
     val body = if (blurred) null else shownBody(original.details, textCache)
     val embedded = remember(original) { EmbeddedPost(original.post, original.author, original.attachments) }
-    RepostPreview(embedded, now, open = null, reveal = if (blurred) ({}) else null) { PreviewBody(it, body, now, media = null, openOwner = null, mentionNames, INERT_LINKS) }
+    RepostPreview(embedded, now, open = null, reveal = if (blurred) ({}) else null) { PreviewBody(it, body, now, media = null, openOwner = null, mentionNames, INERT_LINKS, isInComposer = true) }
 }
 
 /** Draws links as links that lead nowhere. */
@@ -521,14 +533,19 @@ private fun PreviewBody(
     openOwner: (() -> Unit)?,
     mentionNames: MentionNames?,
     links: PostLinkHandler,
+    isInComposer: Boolean = false,
+    /** Of a collection, whose tags are labels without it. */
+    tagging: PostTagging? = null,
+    openProfile: ((PostLink.Profile) -> Unit)? = null,
 ) {
     when (body) {
-        is ShownBody.Collection -> CollectionCard(body.collection, post, now, openOwner)
+        is ShownBody.Collection -> CollectionCard(body.collection, post, now, openOwner, tagging = tagging, openProfile = openProfile)
         is ShownBody.Article -> ArticleCard(body.article, body.text, post.details, post.attachments, mentionNames, links)
         is ShownBody.Words -> PostText(body.text, mentionNames, links, maxLines = PREVIEW_LINES, modifier = Modifier.testTag(TestTags.POST_PREVIEW_TEXT))
         null -> Unit
     }
     if (!body.isEnvelope && post.attachments.isNotEmpty()) PostMedia(post.attachments, media)
+    previewedLink(post, LocalProtections.current)?.let { LinkPreviewCard(it, links, isCompact = isInComposer) }
 }
 
 /** The muted surface a post inside or above another is drawn on. */
@@ -616,7 +633,10 @@ internal fun Tags(tags: List<NexusTag>) {
     }
 }
 
-/** One tag and its count, as [Tags] draws it; with a border when it [isOwn], the viewer's too. */
+/**
+ * One tag and its count, as [Tags] draws it; with a border when it [isOwn], the viewer's too. It needs a greatest width: in a row that scrolls
+ * sideways, which has none, the label would get no room.
+ */
 @Composable
 internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier, isOwn: Boolean = false, spoken: String = tagPhrase(tag)) {
     val colour = remember(tag.label) { tagColour(tag.label) }
@@ -665,9 +685,10 @@ internal fun Counts(counts: NexusPostCounts, pills: CardPills?, menu: PostMenu?,
             PostPill(R.drawable.ic_message_circle, counts.replies, TestTags.POST_REPLY, act = pills.reply)
             PostPill(R.drawable.ic_repeat, counts.reposts, TestTags.POST_REPOST, act = pills.repost)
             if (pills.save != null) {
-                val icon = if (pills.isSaved) R.drawable.ic_square_library else R.drawable.ic_library
-                val tint = if (pills.isSaved) PubkyColors.Brand else PubkyColors.MutedForeground
-                PostPill(icon, count = null, TestTags.POST_SAVE, if (pills.isSaved) stringResource(R.string.post_a11y_saved) else null, tint, pills.save)
+                val isHeld = pills.collections > 0
+                val icon = if (pills.isSaved || isHeld) R.drawable.ic_square_library else R.drawable.ic_library
+                val tint = if (pills.isSaved) PubkyColors.Brand else if (isHeld) PubkyColors.Foreground else PubkyColors.MutedForeground
+                PostPill(icon, pills.collections.takeIf { isHeld }, TestTags.POST_SAVE, if (pills.isSaved) stringResource(R.string.post_a11y_saved) else null, tint, pills.save)
             }
             if (menu != null) MorePill(menu, isCovered)
         }
