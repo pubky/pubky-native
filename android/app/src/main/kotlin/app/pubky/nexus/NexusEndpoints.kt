@@ -15,8 +15,9 @@ enum class StreamSource(val wire: String) {
     AUTHOR_REPLIES("author_replies"),
 }
 
-/** The lists of people `v1/stream/users` answers with that profiles show (iOS `UserStreamSource`). */
+/** The lists of people `v1/stream/users` answers with (iOS `UserStreamSource`). */
 enum class UserStreamSource(val wire: String) {
+    RECOMMENDED("recommended"),
     FOLLOWERS("followers"),
     FOLLOWING("following"),
     FRIENDS("friends"),
@@ -290,6 +291,12 @@ object NexusPolicy {
 
     /** Web `DEFAULT_USERS_LIMIT`. */
     const val HOT_USERS = 10
+
+    /** "Who to follow" entries in the discovery drawer (iOS `suggestionsCount`). */
+    const val SUGGESTIONS_COUNT = 3
+
+    /** Hot tags in the discovery drawer (iOS `hotTagsCount`). */
+    const val DISCOVERY_HOT_TAGS = 3
 
     /** Hot tags offered in Search (iOS `hotTagsCount`). */
     const val SEARCH_HOT_TAGS = 3

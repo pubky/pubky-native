@@ -95,6 +95,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+/** Which edge of the screen a [SideDrawer] slides from. */
+internal enum class DrawerEdge { START, END }
+
 /**
  * The iPhone app's filter drawer (`FilterDrawerView` in a `SideDrawer`): Reach, Sort and Content, sliding in from the
  * start edge over the dimmed screen. [change] is given what each choice
@@ -116,8 +119,34 @@ internal fun FilterDrawer(
 
 /** The same drawer with other [sections] in it: Hot's. */
 @Composable
-internal fun FilterDrawer(isOpen: Boolean, close: () -> Unit, onClosed: () -> Unit, sections: @Composable () -> Unit) {
-    val title = stringResource(R.string.home_filters)
+internal fun FilterDrawer(isOpen: Boolean, close: () -> Unit, onClosed: () -> Unit, sections: @Composable () -> Unit) =
+    SideDrawer(
+        isOpen = isOpen,
+        edge = DrawerEdge.START,
+        title = stringResource(R.string.home_filters),
+        drawerTag = TestTags.FILTER_DRAWER,
+        scrimTag = TestTags.FILTER_SCRIM,
+        close = close,
+        onClosed = onClosed,
+        sections = sections,
+    )
+
+/**
+ * A side drawer in a dialog window of its own (iOS `SideDrawer`): slides in from [edge] over a dimmed scrim, closes on
+ * system back, a tap on the scrim, a swipe a third of its width towards [edge], or TalkBack's dismiss, and calls
+ * [onClosed] once off the screen. Shared by the filter drawers and Home's discovery drawer.
+ */
+@Composable
+internal fun SideDrawer(
+    isOpen: Boolean,
+    edge: DrawerEdge,
+    title: String,
+    drawerTag: String,
+    scrimTag: String,
+    close: () -> Unit,
+    onClosed: () -> Unit,
+    sections: @Composable () -> Unit,
+) {
     // Already open when it is recreated open (rotation): no slide then.
     val shown = remember { MutableTransitionState(isOpen) }
     shown.targetState = isOpen
@@ -139,7 +168,7 @@ internal fun FilterDrawer(isOpen: Boolean, close: () -> Unit, onClosed: () -> Un
             window?.setDimAmount(0f)
             window?.setWindowAnimations(0)
         }
-        DrawerContent(shown, close, sections)
+        SideDrawerContent(shown, edge, title, drawerTag, scrimTag, close, sections)
     }
 }
 
@@ -152,37 +181,58 @@ internal fun DrawerContent(
     close: () -> Unit,
 ) = DrawerContent(shown, close) { FilterSections(filter, change) }
 
+@Composable
+internal fun DrawerContent(shown: MutableTransitionState<Boolean>, close: () -> Unit, sections: @Composable () -> Unit) =
+    SideDrawerContent(
+        shown = shown,
+        edge = DrawerEdge.START,
+        title = stringResource(R.string.home_filters),
+        drawerTag = TestTags.FILTER_DRAWER,
+        scrimTag = TestTags.FILTER_SCRIM,
+        close = close,
+        sections = sections,
+    )
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun DrawerContent(shown: MutableTransitionState<Boolean>, close: () -> Unit, sections: @Composable () -> Unit) {
-    val transition = rememberTransition(shown, label = "filters")
+internal fun SideDrawerContent(
+    shown: MutableTransitionState<Boolean>,
+    edge: DrawerEdge,
+    title: String,
+    drawerTag: String,
+    scrimTag: String,
+    close: () -> Unit,
+    sections: @Composable () -> Unit,
+) {
+    val transition = rememberTransition(shown, label = drawerTag)
     // Another window than the app's, so it says again that tags double as resource IDs.
     BoxWithConstraints(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
         val wide = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
         // Room beside it to tap, whatever the font size; Material's own drawers leave as much.
         val width = minOf(if (wide) 360.dp else 256.dp, maxWidth - 56.dp)
-        // Off the screen is to the left, or to the right where text runs that way.
-        val away = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1 else -1
+        // Off the screen is to the panel's own side: start is left in LTR / right in RTL, end is the opposite.
+        val away = (if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1 else -1) * (if (edge == DrawerEdge.START) 1 else -1)
         transition.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(SLIDE_MILLIS)), exit = fadeOut(tween(SLIDE_MILLIS))) {
-            Scrim(close)
+            Scrim(scrimTag, close)
         }
         transition.AnimatedVisibility(
             visible = { it },
             enter = slideInHorizontally(tween(SLIDE_MILLIS)) { away * it },
             exit = slideOutHorizontally(tween(SLIDE_MILLIS)) { away * it },
+            modifier = Modifier.align(if (edge == DrawerEdge.START) Alignment.CenterStart else Alignment.CenterEnd),
         ) {
-            DrawerPanel(width, close) { sections() }
+            DrawerPanel(width, edge, title, drawerTag, close) { sections() }
         }
     }
 }
 
 @Composable
-private fun Scrim(close: () -> Unit) {
+private fun Scrim(scrimTag: String, close: () -> Unit) {
     val label = stringResource(R.string.home_filters_close)
     Box(
         Modifier
             .fillMaxSize()
-            .testTag(TestTags.FILTER_SCRIM)
+            .testTag(scrimTag)
             // Not `clickable`, which would make the whole screen a stop for the keyboard's focus.
             .pointerInput(close) { detectTapGestures { close() } }
             .semantics {
@@ -194,31 +244,34 @@ private fun Scrim(close: () -> Unit) {
     )
 }
 
-/** The panel at the start edge: its content scrolls, and dragging it a third of its width towards the edge closes it. */
+/** The panel at [edge]: its content scrolls, and dragging it a third of its width towards [edge] closes it. */
 @Composable
-private fun DrawerPanel(width: Dp, close: () -> Unit, content: @Composable () -> Unit) {
-    val title = stringResource(R.string.home_filters)
+private fun DrawerPanel(width: Dp, edge: DrawerEdge, title: String, drawerTag: String, close: () -> Unit, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
     val drag = remember { PanelDrag() }
     val widthPx = with(LocalDensity.current) { width.toPx() }
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val sign = if (edge == DrawerEdge.START) 1 else -1
+    val edgeInset = if (edge == DrawerEdge.START) WindowInsetsSides.Start else WindowInsetsSides.End
     Row(
         Modifier
             .width(width)
             .fillMaxHeight()
-            .offset { IntOffset(drag.offset.roundToInt(), 0) }
+            .offset { IntOffset((sign * drag.offset).roundToInt(), 0) }
             .draggable(
                 state = rememberDraggableState(drag::dragBy),
                 orientation = Orientation.Horizontal,
-                reverseDirection = LocalLayoutDirection.current == LayoutDirection.Rtl,
+                reverseDirection = (edge == DrawerEdge.END) xor isRtl,
                 onDragStopped = { drag.release(widthPx, scope, close) },
             )
-            .testTag(TestTags.FILTER_DRAWER)
+            .testTag(drawerTag)
             .semantics {
                 paneTitle = title
                 dismiss { close(); true }
             }
             .background(PubkyColors.Background),
     ) {
+        if (edge == DrawerEdge.END) Box(Modifier.width(1.dp).fillMaxHeight().background(PubkyColors.Border))
         Column(
             verticalArrangement = Arrangement.spacedBy(Spacing.s6),
             modifier = Modifier
@@ -226,11 +279,11 @@ private fun DrawerPanel(width: Dp, close: () -> Unit, content: @Composable () ->
                 .fillMaxHeight()
                 // The panel reaches the screen's edges; what is in it stays clear of the bars and the cutout, also while it
                 // scrolls.
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + edgeInset))
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = Spacing.s6),
         ) { content() }
-        Box(Modifier.width(1.dp).fillMaxHeight().background(PubkyColors.Border))
+        if (edge == DrawerEdge.START) Box(Modifier.width(1.dp).fillMaxHeight().background(PubkyColors.Border))
     }
 }
 

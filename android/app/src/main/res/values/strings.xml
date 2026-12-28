@@ -33,6 +33,17 @@
     <string name="home_filters">Filters</string>
     <string name="home_filters_open">Open filters</string>
     <string name="home_filters_close">Close menu</string>
+    <!-- Home's discovery drawer (iOS DiscoveryDrawerView, HomeTimelineView.navbar). -->
+    <string name="home_discover">Discover</string>
+    <string name="home_discover_open">Open discovery</string>
+    <string name="discovery_who_to_follow">Who to follow</string>
+    <string name="discovery_suggestions_failed">Couldn\'t load suggestions.</string>
+    <string name="discovery_hot_tags">Hot tags</string>
+    <string name="discovery_experimental">Experimental</string>
+    <string name="discovery_experimental_subtitle">Get a taste of the future.</string>
+    <string name="discovery_vibes_button">Try vibes.pubky.app</string>
+    <string name="discovery_feedback">Feedback</string>
+    <string name="discovery_feedback_prompt">What do you think about Pubky?</string>
     <string name="filter_reach">Reach</string>
     <string name="filter_reach_network">My network</string>
     <string name="filter_reach_following">Following</string>

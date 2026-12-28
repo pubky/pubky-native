@@ -223,6 +223,9 @@ class SyntheticNexus(
     /** What a profile has said since it was [indexProfile]d, by its id, and how often it was. */
     private val newProfiles = ConcurrentHashMap<String, Pair<Author, Long>>()
 
+    /** Follow changes the viewer made that Nexus has [indexFollow]ed, by target pubky. */
+    private val indexedFollows = ConcurrentHashMap<String, Boolean>()
+
     /** The composite ids of the whole feed as it stands, newest first: posts that arrived with refreshes, then the rest. */
     val compositeIds: List<String>
         get() = currentFeed().map { it.details.compositeId }
@@ -382,9 +385,17 @@ class SyntheticNexus(
     }
 
     private fun userStream(query: Map<String, String>): NexusHttpResponse {
+        val source = query["source"].orEmpty()
+        if (source == "recommended" && script.suggestionsToFail.failsNext()) throw IOException("synthetic suggestions failure")
         val skip = query["skip"]?.toIntOrNull() ?: 0
         if (skip > 0) failListPage()
-        val listed = people[query["user_id"]]?.let { related(it, query["source"].orEmpty()) }.orEmpty()
+        val listed = if (source == "recommended") {
+            val person = people[query["user_id"]]
+            val following = followingOf(person)
+            RECOMMENDED.filter { it != person && it !in following }
+        } else {
+            people[query["user_id"]]?.let { related(it, source) }.orEmpty()
+        }
         return ok(ListSerializer(NexusUser.serializer()), listed.drop(skip).take(query["limit"]?.toIntOrNull() ?: PAGE).map { user(it, query["viewer_id"]) })
     }
 
@@ -413,7 +424,10 @@ class SyntheticNexus(
         return ok(ListSerializer(String.serializer()), found.take(query["limit"]?.toIntOrNull() ?: PAGE).map { it.id })
     }
 
-    private fun isFollowed(person: Author, viewer: String?) = person in (if (viewer == null) VIEWER else people[viewer])?.let(FOLLOWS::get).orEmpty()
+    private fun isFollowed(person: Author, viewer: String?): Boolean {
+        val who = if (viewer == null) VIEWER else people[viewer]
+        return person in followingOf(who)
+    }
 
     private suspend fun postsWith(query: Map<String, String>): NexusHttpResponse {
         val text = query["q"].orEmpty()
@@ -502,10 +516,20 @@ class SyntheticNexus(
         return if (sorting == "total_engagement") newestFirst.sortedByDescending { with(it.counts) { tags + replies + reposts } } else newestFirst
     }
 
+    private fun followingOf(person: Author?): List<Author> {
+        if (person == null) return emptyList()
+        val base = FOLLOWS[person].orEmpty()
+        if (person != VIEWER || indexedFollows.isEmpty()) return base
+        val added = indexedFollows.entries.filter { it.value }.mapNotNull { people[it.key] }.filter { it !in base }
+        val removed = indexedFollows.entries.filterNot { it.value }.map { it.key }.toSet()
+        return base.filterNot { it.id in removed } + added
+    }
+
     private fun related(person: Author, source: String): List<Author> {
-        val following = FOLLOWS[person].orEmpty()
-        val followers = PEOPLE.filter { person in FOLLOWS[it].orEmpty() }
+        val following = followingOf(person)
+        val followers = PEOPLE.filter { person in followingOf(it) }
         return when (source) {
+            "recommended" -> RECOMMENDED.filter { it != person && it !in following }
             "followers" -> followers
             "following" -> following
             "friends" -> following.filter { it in followers }
@@ -573,6 +597,11 @@ class SyntheticNexus(
     /** Nexus has indexed [person]'s profile anew, as it is here: for tests and in the place of what the app or another client stored. */
     fun indexProfile(person: Author) {
         newProfiles.compute(person.id) { _, before -> person to (before?.second ?: 0) + 1 }
+    }
+
+    /** Nexus has indexed whether [VIEWER] follows [target]: for tests, in place of what the app wrote. */
+    fun indexFollow(target: String, following: Boolean) {
+        indexedFollows[target] = following
     }
 
     /** The post at an address of either layout: the app writes the v1 one. */
@@ -992,7 +1021,7 @@ class SyntheticNexus(
             tags = tags.take(TAGS_IN_USER_VIEW),
             relationship = NexusUserRelationship(
                 following = isFollowed(person, viewer),
-                followedBy = (viewer ?: VIEWER.id) in FOLLOWS[person].orEmpty().map { it.id },
+                followedBy = (viewer ?: VIEWER.id) in followingOf(person).map { it.id },
             ),
         )
     }
@@ -1221,6 +1250,9 @@ class SyntheticNexus(
         private val FOLLOWS: Map<Author, List<Author>> =
             mapOf(VIEWER to listOf(ADA, BO), ADA to listOf(BO, CY, VIEWER), BO to listOf(ADA), CY to listOf(ADA, BO)) +
                 FANS.associateWith { listOf(ADA) }
+
+        /** People recommended in Home's discovery drawer (none followed by [VIEWER] at first; [GIL]'s picture is flagged). */
+        val RECOMMENDED = listOf(CY, DEE, GIL, OUTSIDER)
 
         private val AUTHORS_WITH_NAMES = listOf(ADA, BO, CY)
 

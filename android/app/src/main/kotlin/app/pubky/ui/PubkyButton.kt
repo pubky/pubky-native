@@ -87,6 +87,7 @@ fun PubkyButton(
     busy: Boolean = false,
     @DrawableRes icon: Int? = null,
     labelStyle: TextStyle = MaterialTheme.typography.labelLarge,
+    maxLines: Int = 2,
 ) {
     Button(
         onClick = onClick,
@@ -123,7 +124,7 @@ fun PubkyButton(
             text = text,
             style = labelStyle,
             textAlign = TextAlign.Center,
-            maxLines = 2,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
     }

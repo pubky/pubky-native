@@ -107,7 +107,7 @@ class FollowsTest {
 
     @Test
     fun aPressShowsAtOnceHoldsAgainstNexusAndDropsWhatIsCachedOfIt() = onRig { rig ->
-        val dropped = listOf(Key.userView(FRIEND, VIEWER), Key.userView(VIEWER, VIEWER)) +
+        val dropped = listOf(Key.userView(FRIEND, VIEWER), Key.userView(VIEWER, VIEWER), Key.discovery(VIEWER)) +
             listOf(FeedReach.FOLLOWING, FeedReach.FRIENDS, FeedReach.NETWORK).map { Key.timeline(FeedFilter(it), VIEWER) } +
             listOf(UserStreamSource.FOLLOWING, UserStreamSource.FRIENDS).map { Key.users(it, VIEWER, VIEWER) } +
             Key.users(UserStreamSource.FOLLOWERS, FRIEND, VIEWER)

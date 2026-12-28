@@ -506,4 +506,23 @@ class SyntheticNexusTest {
         assertTrue(muted.size > SyntheticNexus.PAGE)
         assertEquals(setOf(SyntheticNexus.MO.id), SyntheticViewerPolicy.mutedAuthors)
     }
+
+    @Test
+    fun discoveryReturnsRecommendedPeopleAndHotTagsAndFollowsTheScript() = runTest(timeout = 10.seconds) {
+        val nexus = source(SyntheticNexus.Script(failSuggestions = 1))
+        val repository = repository(nexus)
+        assertTrue(runCatching { repository.fetchDiscovery(SyntheticNexus.VIEWER.id) }.exceptionOrNull() is NexusException.Network)
+
+        val page = repository.fetchDiscovery(SyntheticNexus.VIEWER.id)
+        assertEquals(listOf(SyntheticNexus.CY.id, SyntheticNexus.DEE.id, SyntheticNexus.GIL.id), page.suggestions.map { it.id })
+        assertEquals(SyntheticHot.LABELS.take(3), page.hotTags.map { it.label })
+        assertTrue(SyntheticNexus.GIL.id in repository.moderatedUsers.flagged)
+
+        // Following Cy removes them from recommendations and increments their follower count once indexed.
+        val before = repository.fetchUser(SyntheticNexus.CY.id, SyntheticNexus.VIEWER.id).counts.followers
+        nexus.indexFollow(SyntheticNexus.CY.id, true)
+        assertEquals(before + 1, repository.fetchUser(SyntheticNexus.CY.id, SyntheticNexus.VIEWER.id).counts.followers)
+        val after = repository.fetchDiscovery(SyntheticNexus.VIEWER.id)
+        assertEquals(listOf(SyntheticNexus.DEE.id, SyntheticNexus.GIL.id, SyntheticNexus.OUTSIDER.id), after.suggestions.map { it.id })
+    }
 }

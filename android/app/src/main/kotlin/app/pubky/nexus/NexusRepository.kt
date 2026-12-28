@@ -3,6 +3,8 @@ package app.pubky.nexus
 import app.pubky.moderation.ModeratedUsers
 import app.pubky.moderation.ModerationRules
 import app.pubky.notifications.NexusNotification
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -78,6 +80,15 @@ class TimelinePage(
 
 @Serializable
 private class TimelinePageSurrogate(val posts: List<TimelinePost>, val returned: Int? = null)
+
+/** Who-to-follow and hot tags for Home's discovery drawer (iOS `DiscoveryPage`). */
+@Serializable
+data class DiscoveryPage(
+    val suggestions: List<NexusUserDetails>,
+    val hotTags: List<NexusHotTag>,
+) {
+    override fun toString(): String = "DiscoveryPage(<redacted>)"
+}
 
 /**
  * One page of people ([NexusRepository.fetchUsers]) or of a profile's or post's tags ([NexusRepository.fetchUserTags]), each once.
@@ -172,6 +183,8 @@ class NexusRepository(
         fun hotUsers(filter: HotFilter, viewer: String): String = "hot:users:${filter.cacheKeyComponent}:$viewer"
 
         fun notifications(viewer: String): String = "notifications:$viewer"
+
+        fun discovery(viewer: String): String = "discovery:$viewer"
     }
 
     /**
@@ -594,6 +607,36 @@ class NexusRepository(
         pending.store(Key.searchHotTags(viewer), hotTags, tags)
         pending.commit()
         return tags
+    }
+
+    // Discovery (Home's trailing drawer, iOS `cachedDiscovery` and `fetchDiscovery`)
+
+    suspend fun cachedDiscovery(viewer: String): LocalFirstRead<DiscoveryPage> =
+        cache.localFirst(Key.discovery(viewer), DiscoveryPage.serializer(), NexusPolicy.USER_TTL)
+
+    /** Recommended people and hot tags for [viewer], fetched together and stored under [epoch] as [fetchTimeline] stores. */
+    suspend fun fetchDiscovery(viewer: String, epoch: Long? = null): DiscoveryPage {
+        val pending = epoch?.let { Pending(it) } ?: Pending()
+        val (users, tags) = coroutineScope {
+            val usersTask = async {
+                client.getLossy(
+                    NexusSerializers.user,
+                    endpoints.userStream(UserStreamSource.RECOMMENDED, viewer, viewer, NexusPolicy.SUGGESTIONS_COUNT),
+                ).distinctBy { it.details.id }
+            }
+            val tagsTask = async {
+                client.getLossy(
+                    NexusHotTag.serializer(),
+                    endpoints.hotTags(NexusPolicy.DISCOVERY_HOT_TAGS),
+                ).distinctBy { it.label }
+            }
+            usersTask.await() to tagsTask.await()
+        }
+        val page = DiscoveryPage(suggestions = users.map { it.details }, hotTags = tags)
+        pending.store(Key.discovery(viewer), DiscoveryPage.serializer(), page)
+        pending.rememberUsers(users)
+        pending.commit()
+        return page
     }
 
     suspend fun searchTags(prefix: String): List<String> =
