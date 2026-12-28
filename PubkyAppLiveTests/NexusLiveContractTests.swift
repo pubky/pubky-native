@@ -58,7 +58,7 @@ struct NexusLiveContractTests {
         let position = try await lastPostScore(query)
         let oldest = try #require(first.oldestIndexedAt)
         #expect(oldest >= position, "a cursor taken from indexed_at would skip posts")
-        let second = try await repository.fetchMoreTimeline(filter, viewer: Self.account, before: position, skip: first.posts.count)
+        let second = try await repository.fetchMoreTimeline(filter, viewer: Self.account, before: position, skip: first.advance).posts
         #expect(!second.isEmpty)
         #expect(Set(second.map(\.id)).isDisjoint(with: first.posts.map(\.id)))
         query.limit = 2 * NexusPolicy.postsPerPage
@@ -69,7 +69,7 @@ struct NexusLiveContractTests {
     @Test func popularityPagesByOffset() async throws {
         let filter = FeedFilter(reach: .all, sort: .popularity)
         let first = try await repository.fetchTimeline(filter, viewer: Self.account, useBootstrap: false)
-        let second = try await repository.fetchMoreTimeline(filter, viewer: Self.account, before: nil, skip: first.posts.count)
+        let second = try await repository.fetchMoreTimeline(filter, viewer: Self.account, before: nil, skip: first.advance).posts
         #expect(Set(second.map(\.id)).isDisjoint(with: first.posts.map(\.id)), "skip must not repeat the first page")
     }
 

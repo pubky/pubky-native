@@ -550,9 +550,10 @@ Nexus is a public, unauthenticated JSON API, so the read side needs no FFI at al
   An edit raises the `indexed_at` a post reports but leaves the post in its place, so the last post's own can be too high.
   When a full page brings only repeats (every post of it was edited, as collections often are), the next one starts where
   Nexus says that page ends: `last_post_score` of `v1/stream/posts/keys`.
-  Only a short page from Nexus ends a list (posts, users, notifications). A failed request keeps it pageable (the next
+  Only a short page from Nexus ends a list (posts, users, tags, notifications), counted before malformed and repeated entries
+  are dropped; the count is cached with the first page, and a cached timeline without one is not the end. A failed request keeps it pageable (the next
   row that asks asks again, and post lists, search tag posts, user lists and notifications show a "Try again" row) and so does a full page that repeats what is listed; offset paging
-  (popularity feeds, user lists) skips by what Nexus has returned, repeats included, and a filtered notifications list
+  (popularity feeds, user lists, tags) skips by what Nexus has returned, malformed and repeated entries included, and a filtered notifications list
   that pages on by itself stops on a page that brought nothing new instead of asking for it forever.
 
 Models (`HomeTimelineModel`, `PostDetailModel`) own phase/refresh/paging state; views (`MainView` → `HomeTimelineView`,

@@ -85,6 +85,32 @@ struct ProfileTagsModelTests {
         #expect(model.tags.last?.label == "b0")
     }
 
+    /// The fault is in the first page or in the second, of a profile's tags or of a post's. An offset that counted only
+    /// the tags kept would be asked for a page there is none for.
+    @Test(arguments: FaultyEntry.allCases, [5, NexusPolicy.userTagsPerPage + 5]) func aFaultyEntryInAFullPageDoesNotEndTheList(fault: FaultyEntry, at faulty: Int) async {
+        let total = 2 * perPage + 3
+        let entries = (0..<total).map { index -> [String: Any] in
+            if index == faulty, fault == .malformed { return ["label": "t\(index)"] }
+            return ["label": "t\(index == faulty ? index - 1 : index)", "taggers": [NexusFixtures.author], "taggers_count": 1, "relationship": false]
+        }
+        let pages = Dictionary(uniqueKeysWithValues: stride(from: 0, to: total, by: perPage).map { skip in
+            (skip, NexusFixtures.data(Array(entries[skip..<min(skip + perPage, total)])))
+        })
+        let postID = "0035Q4D3H1SF0"
+        let postHTTP = fakeHTTP(answering: "/v1/post/\(NexusFixtures.author)/\(postID)/tags", pages)
+        let models = [
+            model(pages).0,
+            ProfileTagsModel(repository: repository(postHTTP), postAuthor: NexusFixtures.author, postID: postID, viewer: pubky),
+        ]
+        for model in models {
+            await model.onAppear()
+            for _ in 0..<4 { await model.loadMore() }
+            #expect(model.tags.map(\.label) == (0..<total).filter { $0 != faulty }.map { "t\($0)" }, "every readable one, once")
+            #expect(model.pagingError == nil)
+            #expect(model.reachedEnd)
+        }
+    }
+
     @Test func aFailedFirstPageIsNotTheEnd() async {
         let (failing, _) = model([:])
         await failing.onAppear()

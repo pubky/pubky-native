@@ -683,7 +683,8 @@ struct UserListView: View {
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(top: 6, leading: Spacing.s4, bottom: 6, trailing: Spacing.s4))
-                            .task { await model.loadMoreIfNeeded(currentItem: user) }
+                            // Again when a refresh replaced the list: a page this row had asked for was dropped.
+                            .task(id: model.generation) { await model.loadMoreIfNeeded(currentItem: user) }
                         }
                         if model.isLoadingMore {
                             HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }

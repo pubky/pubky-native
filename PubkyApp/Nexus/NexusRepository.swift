@@ -59,20 +59,33 @@ struct DiscoveryPage: Equatable, Sendable, Codable {
 /// One page of a stream, cached as a unit so the first screen renders without any request.
 struct TimelinePage: Equatable, Sendable, Codable {
     var posts: [TimelinePost]
+    /// How many entries the source of the page listed, the malformed, missing and repeated ones that `posts` leaves out
+    /// included. Nil when not known: in a page cached by a build before this field, or of a list that is not paged.
+    let returned: Int?
     /// `indexed_at` of the oldest post, used as the `end` cursor of the next page.
     var oldestIndexedAt: NexusTimestamp? { posts.map(\.details.indexedAt).min() }
 
     /// A page feeds `ForEach`, which needs unique ids, and Nexus does not promise them: a repeated post
     /// keeps its first occurrence. Decoding goes through the same rule, so older cache files are covered.
-    init(posts: [TimelinePost]) {
+    init(posts: [TimelinePost], returned: Int? = nil) {
         self.posts = posts.uniqued(by: \.id)
+        self.returned = returned
     }
 
-    private enum CodingKeys: String, CodingKey { case posts }
+    /// Only a short page is the end of the list, and one of unknown length is not.
+    var isLast: Bool { returned.map { $0 < NexusPolicy.postsPerPage } ?? false }
+    /// How far the page moves the offset of the next one. When its length is unknown, by what it kept: an offset that is
+    /// too low repeats posts, but skips none.
+    var advance: Int { returned ?? posts.count }
+
+    private enum CodingKeys: String, CodingKey { case posts, returned }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(posts: try container.decode([TimelinePost].self, forKey: .posts))
+        self.init(
+            posts: try container.decode([TimelinePost].self, forKey: .posts),
+            returned: try container.decodeIfPresent(Int.self, forKey: .returned)
+        )
     }
 }
 
@@ -85,6 +98,20 @@ struct NotificationsPage: Equatable, Sendable, Codable {
 
     /// Only a short page from Nexus is the end of the list.
     var isLast: Bool { returned < NexusPolicy.notificationsPerPage }
+}
+
+/// One page of a list paged by offset: people, or tags. The first page of people is cached as a unit; a build before this
+/// type cached a bare array, which does not decode as one and so counts as a miss.
+struct OffsetPage<Item: Codable & Equatable & Sendable>: Equatable, Sendable, Codable {
+    let items: [Item]
+    /// How many entries Nexus returned, the malformed and repeated ones that `items` leaves out included: whether the page
+    /// was full is judged by this, and the next one's offset moves by it.
+    let returned: Int
+
+    init<ID: Hashable>(_ entries: LossyArray<Item>, uniquedBy id: (Item) -> ID) {
+        items = entries.elements.uniqued(by: id)
+        returned = entries.received
+    }
 }
 
 /// Reads from Nexus with a local-first cache in front. Every public method is pure IO plus cache
@@ -155,17 +182,17 @@ struct NexusRepository: Sendable {
             await cache.write(page, key: key)
             return page
         }
-        let posts = try await client.getLossy(NexusPost.self, from: endpoints.postStream(filter.query(viewer: viewer)))
-        let page = TimelinePage(posts: try await hydrate(posts, viewer: viewer))
+        let entries = try await client.get(LossyArray<NexusPost>.self, from: endpoints.postStream(filter.query(viewer: viewer)))
+        let page = TimelinePage(posts: try await hydrate(entries.elements, viewer: viewer), returned: entries.received)
         await cache.write(page, key: key)
         return page
     }
 
     /// Next page: `start = oldest - 1` for timeline sorts, `skip` offset for popularity.
     /// Not cached: the first page is the resumable unit.
-    func fetchMoreTimeline(_ filter: FeedFilter, viewer: String, before: NexusTimestamp?, skip: Int) async throws(NexusError) -> [TimelinePost] {
+    func fetchMoreTimeline(_ filter: FeedFilter, viewer: String, before: NexusTimestamp?, skip: Int) async throws(NexusError) -> TimelinePage {
         if filter.bookmarks, let bookmarkURIs {
-            return try await fetchBookmarkedTimeline(filter, viewer: viewer, bookmarkURIs: bookmarkURIs, skip: skip).posts
+            return try await fetchBookmarkedTimeline(filter, viewer: viewer, bookmarkURIs: bookmarkURIs, skip: skip)
         }
         var query = filter.query(viewer: viewer)
         if filter.pagesByOffset {
@@ -173,8 +200,8 @@ struct NexusRepository: Sendable {
         } else if let before {
             query.start = before - 1
         }
-        let posts = try await client.getLossy(NexusPost.self, from: endpoints.postStream(query))
-        return try await hydrate(posts, viewer: viewer)
+        let entries = try await client.get(LossyArray<NexusPost>.self, from: endpoints.postStream(query))
+        return TimelinePage(posts: try await hydrate(entries.elements, viewer: viewer), returned: entries.received)
     }
 
     /// Where Nexus has the last post of the page `fetchMoreTimeline` answers with for `before`, by time (`NexusPostKeys`).
@@ -198,7 +225,7 @@ struct NexusRepository: Sendable {
             throw .network
         }
         let compositeIDs = Self.compositeIDs(fromPostURIs: uris).uniqued(by: \.self)
-        guard !compositeIDs.isEmpty else { return TimelinePage(posts: []) }
+        guard !compositeIDs.isEmpty else { return TimelinePage(posts: [], returned: 0) }
         // Hydrate in batches (up to postsPerPage each), then filter by kind and page.
         var allPosts: [NexusPost] = []
         var offset = 0
@@ -224,7 +251,8 @@ struct NexusRepository: Sendable {
         } else {
             pageSlice = Array(filtered[skip..<min(skip + NexusPolicy.postsPerPage, filtered.count)])
         }
-        return TimelinePage(posts: try await hydrate(pageSlice, viewer: viewer))
+        // `skip` is an offset into `filtered`: the slice counts as cut from it, before `hydrate` drops repeats.
+        return TimelinePage(posts: try await hydrate(pageSlice, viewer: viewer), returned: pageSlice.count)
     }
 
     // MARK: Users
@@ -242,33 +270,37 @@ struct NexusRepository: Sendable {
 
     // MARK: User lists (profile followers / following / friends)
 
-    func cachedUsers(_ source: UserStreamSource, of pubky: String, viewer: String) async -> LocalFirstRead<[NexusUser]> {
-        await cache.localFirst([NexusUser].self, key: Key.users(source, of: pubky, viewer: viewer), ttl: NexusPolicy.userTTL)
+    func cachedUsers(_ source: UserStreamSource, of pubky: String, viewer: String) async -> LocalFirstRead<OffsetPage<NexusUser>> {
+        await cache.localFirst(OffsetPage<NexusUser>.self, key: Key.users(source, of: pubky, viewer: viewer), ttl: NexusPolicy.userTTL)
     }
 
     /// First page of `v0/stream/users?source=…&user_id=…`, cached as the resumable unit.
-    func fetchUsers(_ source: UserStreamSource, of pubky: String, viewer: String) async throws(NexusError) -> [NexusUser] {
-        let users = try await client.getLossy(NexusUser.self, from: endpoints.userStream(source: source, userID: pubky, viewerID: viewer, limit: NexusPolicy.usersPerPage)).uniqued(by: \.details.id)
-        await cache.write(users, key: Key.users(source, of: pubky, viewer: viewer))
-        await remember(users)
-        return users
+    func fetchUsers(_ source: UserStreamSource, of pubky: String, viewer: String) async throws(NexusError) -> OffsetPage<NexusUser> {
+        let entries = try await client.get(LossyArray<NexusUser>.self, from: endpoints.userStream(source: source, userID: pubky, viewerID: viewer, limit: NexusPolicy.usersPerPage))
+        let page = OffsetPage(entries, uniquedBy: \.details.id)
+        await cache.write(page, key: Key.users(source, of: pubky, viewer: viewer))
+        await remember(page.items)
+        return page
     }
 
     /// Next page by offset; not cached.
-    func fetchMoreUsers(_ source: UserStreamSource, of pubky: String, viewer: String, skip: Int) async throws(NexusError) -> [NexusUser] {
-        let users = try await client.getLossy(NexusUser.self, from: endpoints.userStream(source: source, userID: pubky, viewerID: viewer, limit: NexusPolicy.usersPerPage, skip: skip)).uniqued(by: \.details.id)
-        await remember(users)
-        return users
+    func fetchMoreUsers(_ source: UserStreamSource, of pubky: String, viewer: String, skip: Int) async throws(NexusError) -> OffsetPage<NexusUser> {
+        let entries = try await client.get(LossyArray<NexusUser>.self, from: endpoints.userStream(source: source, userID: pubky, viewerID: viewer, limit: NexusPolicy.usersPerPage, skip: skip))
+        let page = OffsetPage(entries, uniquedBy: \.details.id)
+        await remember(page.items)
+        return page
     }
 
     /// A page of the profile's tags by offset (`v0/user/{id}/tags`); not cached.
-    func fetchUserTags(_ pubky: String, viewer: String?, skip: Int) async throws(NexusError) -> [NexusTag] {
-        try await client.getLossy(NexusTag.self, from: endpoints.userTags(pubky, viewerID: viewer, skip: skip, limit: NexusPolicy.userTagsPerPage)).uniqued(by: \.label)
+    func fetchUserTags(_ pubky: String, viewer: String?, skip: Int) async throws(NexusError) -> OffsetPage<NexusTag> {
+        let entries = try await client.get(LossyArray<NexusTag>.self, from: endpoints.userTags(pubky, viewerID: viewer, skip: skip, limit: NexusPolicy.userTagsPerPage))
+        return OffsetPage(entries, uniquedBy: \.label)
     }
 
     /// A page of the post's tags by offset (`v0/post/{author}/{id}/tags`); not cached.
-    func fetchPostTags(author: String, id: String, viewer: String?, skip: Int) async throws(NexusError) -> [NexusTag] {
-        try await client.getLossy(NexusTag.self, from: endpoints.postTags(author: author, postID: id, viewerID: viewer, skip: skip, limit: NexusPolicy.postTagsPerPage)).uniqued(by: \.label)
+    func fetchPostTags(author: String, id: String, viewer: String?, skip: Int) async throws(NexusError) -> OffsetPage<NexusTag> {
+        let entries = try await client.get(LossyArray<NexusTag>.self, from: endpoints.postTags(author: author, postID: id, viewerID: viewer, skip: skip, limit: NexusPolicy.postTagsPerPage))
+        return OffsetPage(entries, uniquedBy: \.label)
     }
 
     /// Details for a set of users (taggers), cache-first with one `users/by_ids` call for the rest.
@@ -331,7 +363,8 @@ struct NexusRepository: Sendable {
         let postsByID = Dictionary(bootstrap.posts.map { ($0.details.compositeID, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = bootstrap.ids.stream.uniqued(by: \.self).compactMap { postsByID[$0] }
         let posts = try await hydrate(ordered, viewer: viewer, knownUsers: usersByID, knownFiles: filesByURI, knownPosts: postsByID)
-        return TimelinePage(posts: posts)
+        // Every id listed counts, also one whose post is missing. Nexus lists up to 20 here, more than a page.
+        return TimelinePage(posts: posts, returned: bootstrap.ids.stream.count)
     }
 
     // MARK: Post detail

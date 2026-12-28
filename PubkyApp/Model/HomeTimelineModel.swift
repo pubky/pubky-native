@@ -43,9 +43,9 @@ final class HomeTimelineModel {
     /// changes), so a page requested against an earlier list can tell it has been overtaken: appended to the
     /// new list it would leave a gap (its cursor was the old tail) or repeat what is already there.
     private var generation = 0
-    /// How many posts Nexus has returned for this list so far, repeats included: the `skip` of the next page of a
-    /// popularity feed. Its ranking shifts between requests, so a page can repeat posts already shown; counting
-    /// only the ones kept would ask for the overlap again.
+    /// How many entries Nexus has returned for this list so far, malformed and repeated ones included: the `skip` of the
+    /// next page of a popularity feed (and of bookmarks, counted in their own list). A popularity ranking shifts between
+    /// requests, so a page can repeat posts already shown; counting only the ones kept would ask for the overlap again.
     private var consumed = 0
     /// By time, what Nexus has above this is listed; nil until a page of repeats made it say so (`loadNextPage`).
     private var listedDownTo: NexusTimestamp?
@@ -68,8 +68,7 @@ final class HomeTimelineModel {
         selectedFeedID = feedID
         guard newFilter != filter else { return }
         filter = newFilter
-        replaceList(with: [])
-        reachedEnd = false
+        replaceList(with: TimelinePage(posts: []))
         lastError = nil
         phase = .idle
         await load(force: false)
@@ -162,16 +161,16 @@ final class HomeTimelineModel {
 
     private func apply(_ page: TimelinePage, filter: FeedFilter) {
         guard self.filter == filter else { return }
-        replaceList(with: page.posts)
-        reachedEnd = page.posts.count < NexusPolicy.postsPerPage
+        replaceList(with: page)
         phase = .loaded
     }
 
     /// Every replacement of `posts` starts a new generation. A page load still in flight belongs to the old
     /// one: it is dropped when it lands, and no longer holds up paging of the new list.
-    private func replaceList(with newPosts: [TimelinePost]) {
-        posts = newPosts
-        consumed = newPosts.count
+    private func replaceList(with page: TimelinePage) {
+        posts = page.posts
+        consumed = page.advance
+        reachedEnd = page.isLast
         listedDownTo = nil
         generation += 1
         isLoadingMore = false
@@ -197,9 +196,9 @@ final class HomeTimelineModel {
                 // change has replaced it since, this page does not continue the list on screen.
                 guard requested == generation, self.filter == filter else { return }
                 let known = Set(posts.map(\.id))
-                let fresh = older.filter { !known.contains($0.id) }
+                let fresh = older.posts.filter { !known.contains($0.id) }
                 // A full page of repeats, as where every post of it was edited: on from where Nexus says it ends.
-                if fresh.isEmpty, older.count >= NexusPolicy.postsPerPage, !filter.pagesByOffset, !filter.bookmarks, let asked = before {
+                if fresh.isEmpty, !older.isLast, !filter.pagesByOffset, !filter.bookmarks, let asked = before {
                     let place = try await repository.lastPlaceInTimeline(filter, viewer: viewer, before: asked)
                     guard requested == generation, self.filter == filter else { return }
                     // From that place on, itself included, so that a post a deletion has just moved up to it is not
@@ -211,10 +210,10 @@ final class HomeTimelineModel {
                     }
                 }
                 posts.append(contentsOf: fresh)
-                consumed += older.count
+                consumed += older.advance
                 // Only a short page from Nexus is the end. A full page that repeats what is shown (its ranking shifted)
                 // is not, and a failed request is not: the next row that asks tries again.
-                if older.count < NexusPolicy.postsPerPage { reachedEnd = true }
+                if older.isLast { reachedEnd = true }
                 lastError = nil
                 pagingError = nil
                 return

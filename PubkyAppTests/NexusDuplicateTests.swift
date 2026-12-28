@@ -117,10 +117,10 @@ struct NexusDuplicateResponseTests {
             }
             return nil
         }
-        let followers = try await repository.fetchUsers(.followers, of: viewer, viewer: viewer)
+        let followers = try await repository.fetchUsers(.followers, of: viewer, viewer: viewer).items
         #expect(followers.map(\.details.id) == [author, viewer])
         #expect(followers.first?.details.name == "First")
-        #expect(try await repository.fetchMoreUsers(.followers, of: viewer, viewer: viewer, skip: 2).map(\.details.id) == [author, viewer])
+        #expect(try await repository.fetchMoreUsers(.followers, of: viewer, viewer: viewer, skip: 2).items.map(\.details.id) == [author, viewer])
         #expect(try await repository.fetchHotUsers(.default, viewer: viewer).map(\.details.id) == [author, viewer])
         #expect(try await repository.fetchHotTags(.default, viewer: viewer).map(\.taggedCount) == [16])
 
