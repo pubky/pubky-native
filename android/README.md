@@ -786,14 +786,24 @@ Record each run here with its date, commit, Mac and emulator image. Medians, wit
 |-------------|---------------------|---------------------|--------------------------|-------------------------|------------------------------|-----|
 | Cold launch | 191 ms | 270 ms | n/a | n/a | n/a | 1 |
 | Cold launch | 181 ms | 264 ms | n/a | n/a | n/a | 2 |
+| Cold launch | 207 ms | 286 ms | n/a | n/a | n/a | 3 |
+| Cold launch | 206 ms | 279 ms | n/a | n/a | n/a | 4 |
 | Scroll Home | n/a | n/a | 2.7 / 4.6 ms | -11.9 / -8.3 ms | 110 MB | 1 |
 | Scroll Home | n/a | n/a | 2.7 / 4.4 ms | -12.0 / -8.4 ms | 113 MB | 2 |
+| Scroll Home | n/a | n/a | 2.9 / 5.0 ms | -9.9 / -5.9 ms | 107 MB | 3 |
+| Scroll Home | n/a | n/a | 3.1 / 5.4 ms | -9.9 / -7.5 ms | 112 MB | 4 |
 | Open and scroll the longest text | n/a | n/a | 3.0 / 4.6 ms | -11.5 / -7.8 ms | 91 MB | 1 |
 | Open and scroll the longest text | n/a | n/a | 3.0 / 4.6 ms | -11.6 / -7.8 ms | 93 MB | 2 |
+| Open and scroll the longest text | n/a | n/a | 3.1 / 5.5 ms | -8.9 / -7.0 ms | 94 MB | 3 |
+| Open and scroll the longest text | n/a | n/a | 3.1 / 4.8 ms | -10.7 / -7.2 ms | 90 MB | 4 |
 | Open and scroll the longest list | n/a | n/a | 2.8 / 4.5 ms | -11.9 / -8.2 ms | 112 MB | 1 |
 | Open and scroll the longest list | n/a | n/a | 2.9 / 4.6 ms | -11.8 / -8.0 ms | 116 MB | 2 |
+| Open and scroll the longest list | n/a | n/a | 3.2 / 4.9 ms | -10.5 / -7.9 ms | 117 MB | 3 |
+| Open and scroll the longest list | n/a | n/a | 3.1 / 4.9 ms | -10.0 / -8.0 ms | 120 MB | 4 |
 | Open and scroll the most pictures | n/a | n/a | 2.9 / 4.3 ms | -11.9 / -8.1 ms | 104 MB | 1 |
 | Open and scroll the most pictures | n/a | n/a | 2.9 / 4.4 ms | -11.9 / -7.5 ms | 102 MB | 2 |
+| Open and scroll the most pictures | n/a | n/a | 2.6 / 4.0 ms | -9.3 / -7.6 ms | 103 MB | 3 |
+| Open and scroll the most pictures | n/a | n/a | 2.9 / 4.2 ms | -11.4 / -6.9 ms | 105 MB | 4 |
 
 A negative overrun is time to spare before the frame's deadline; 1 MB is 1,024 KB.
 
@@ -803,7 +813,7 @@ the command above did not start. MacBook Pro (Mac15,6, Apple M3 Pro, 36 GB), mac
 emulator, with both apps uninstalled before it, and took 14.5 minutes. The Mac was not idle: a browser tab used about 1.4 of its 12
 cores before and after each run.
 
-The spread:
+The spread of runs 1 and 2:
 
 - Between the runs the medians moved by 10 ms (5 %) and 6 ms (2 %) for the launch, P50 and P95 by at most 0.2 ms of CPU time and 0.6 ms
   of overrun, and memory by at most 4 MB.
@@ -816,6 +826,37 @@ The spread:
   frames are within 1.2 s, in which the emulator was busy with something else: just before, Android's `system_server` logged some 48,000
   lines in 1.5 s (`SettingsToPropertiesMapper`, a socket it could not reach), and the image's log forwarder was still working through
   them. Look at the single iterations in the JSON file before you call a commit slower.
+
+Runs 3 and 4: 28 December 2026, the app at commit `4fc28fb6`, nothing added to it. The same Mac, macOS, emulator, image and settings as
+runs 1 and 2, 4 GB for the emulator included, and the same procedure; each took 14.6 minutes. The Mac was not idle: load average 4 to
+5.4, a browser at about 0.4 of a core.
+
+Compared with runs 1 and 2:
+
+- The launch medians are 15 to 26 ms later to the first frame and 9 to 22 ms to the first posts. Single launches took 156 to
+  255 ms and 225 to 348 ms, so most of them fall within the range of runs 1 and 2.
+- CPU time per frame is between 0.3 ms less and 0.4 ms more at P50, and between 0.4 ms less and 1.0 ms more at P95. There is less
+  time to spare before the deadline, by 0.5 to 2.7 ms at P50. Memory is within 8 MB (90 to 120 MB, before 91 to 116 MB).
+- Late frames, run 3 and run 4: Home 6 of 2,157 and 5 of 2,264, longest text 73 of 3,369 and 12 of 3,378, longest list 4 of 3,487 and
+  5 of 3,667, most pictures 6 of 3,505 and 50 of 3,443.
+- 65 of those 73 and 45 of those 50 are from one iteration each, whose own P95 was 18.0 and 17.3 ms of CPU time. Most of the slow frames
+  are in drawing, within about 1.5 s. The cause is unknown: `system_server`'s burst of log lines was in both runs, but 8 minutes
+  and 10 s before them.
+- What made runs 3 and 4 slower is not proven. The app changed in many places between the two commits (Home's tab strip, #210, is
+  one), the synthetic feed grew, and the Mac's other load was not the same.
+
+In 6 of the 40 scroll iterations of runs 3 and 4 the app went on asking for about 60 frames a second after a fling had ended, while
+nothing was drawn or recomposed, until the end of the trace (longest text 3 times, the others once each). The same was seen in 6 of 40
+in runs 1 and 2. The traces point to Compose's prefetching for lazy lists (`AndroidPrefetchScheduler` in Compose Foundation 1.13.1):
+
+- Each empty frame runs a callback of some 10 microseconds, and a message posted right after it asks for the next frame. That is what the
+  scheduler would do while a request waits for a frame with room for it. The Recomposer has no part in those frames, and the app's own code has no
+  frame callback on these screens.
+- The six iterations are those with the fewest prefetches of their measurement: Home prefetched 10 times and then never again,
+  against 41 to 43 times in its other nine iterations. In two of the six there was no prefetch at all.
+
+The pattern fits a request that waits and is never run. That one was waiting was not seen in the traces, and why it would be is unknown.
+The table does not count empty frames: it has only frames that were drawn.
 
 ## Pins
 
@@ -2614,7 +2655,7 @@ Where Android departs from iOS, and why:
 height at most; Cancel and Publish Article stay. When one layout takes the other's place the field keeps its focus and its caret's line is
 brought into sight; another height of the ordinary layout moves nothing. `ComposerScreenTest` checks that line at 320 x 480 dp with twice the text size, also after a
 failed publish, with a keyboard of 260 dp that the test makes up as window insets. CI's emulator says that it has a hardware keyboard and shows its own all the same, and there the same line is
-checked over that one: the test fails where none is shown, and the run's output says where it began (`device-keyboard`). No keyboard has been checked by hand.
+checked over that one: the test fails where none is shown, and the run's output says where it began (`device-keyboard`). The article form on such a low screen has not been checked by hand with a keyboard.
 
 Pictures inside the body cannot be added, which is a gap on iOS too, and an edit cannot change the cover.
 
