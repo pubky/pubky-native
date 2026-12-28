@@ -184,10 +184,16 @@ def add_modules(notices: Notices, config: dict, modules: list[str]):
             fail(f"{module}: its POM names {offered or 'no licence'}; say which one holds in components.toml")
         if offered and licence not in offered:
             fail(f"{module}: components.toml says {licence}, its POM {offered}")
-        if notices.accept(licence, module) != "Apache-2.0":
-            fail(f"{module}: {licence} needs the text with its copyright line, which this script finds for Apache-2.0 only")
+        notices.accept(licence, module)
+        if licence == "Apache-2.0":
+            after = [notices.by_hand(APACHE)]
+        elif "text" in by_hand:
+            after = [notices.by_hand(by_hand["text"])]
+        else:
+            fail(f"{module}: {licence} needs the text with its copyright line; put `text` in components.toml")
 
-        entry = groups.setdefault((group, licence), {"modules": [], "licences": [licence], "texts": [], "after": [notices.by_hand(APACHE)]})
+        entry = groups.setdefault((group, licence), {"modules": [], "licences": [licence], "texts": [], "after": []})
+        entry["after"].extend(after)
         entry["modules"].append(module)
 
         artifacts = files_of(group, name, version, (".jar", ".aar"))

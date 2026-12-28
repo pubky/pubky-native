@@ -27,6 +27,30 @@ val BENCHMARK = "benchmark"
 /** The build type that is the debug build and its instrumented tests in one APK, with release's R8 over all of it. */
 val SHRUNK = "shrunk"
 
+/** Quotes [value] as a Java string literal for [ApplicationBuildType.buildConfigField]. */
+fun javaStringLiteral(value: String): String = buildString(value.length + 2) {
+    append('"')
+    for (ch in value) {
+        when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            else -> append(ch)
+        }
+    }
+    append('"')
+}
+
+// Sentry DSN for release crash reporting (app.pubky.observability.CrashReporting). Empty by default: until a build
+// supplies `-Ppubky.sentryDsn=...` or `SENTRY_DSN=...`, nothing starts and nothing is sent. Only the `release` build
+// type receives it; debug and test-only builds derived from release (`minified`, `benchmark`, `shrunk`) never report.
+val releaseSentryDsn = providers.gradleProperty("pubky.sentryDsn")
+    .orElse(providers.environmentVariable("SENTRY_DSN"))
+    .orElse("")
+    .map { it.trim() }
+    .get()
+
 android {
     // The Kotlin package and R class. Independent of the application ID below: changing the ID never moves code.
     namespace = "app.pubky"
@@ -49,6 +73,10 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // Off for every build type except `release` below; debug and test-only builds never receive a DSN or start Sentry.
+        buildConfigField("boolean", "CRASH_REPORTING_ENABLED", "false")
+        buildConfigField("String", "SENTRY_DSN", "\"\"")
+
         // The ABIs the Rust crate is built for (../scripts/build-android-rust.sh). Also drops the other ABIs JNA's AAR
         // carries (armeabi-v7a, x86).
         ndk {
@@ -68,6 +96,8 @@ android {
         }
         release {
             authCallbackScheme("pubkyapp")
+            buildConfigField("boolean", "CRASH_REPORTING_ENABLED", "true")
+            buildConfigField("String", "SENTRY_DSN", javaStringLiteral(releaseSentryDsn))
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -80,6 +110,9 @@ android {
             applicationIdSuffix = ".minified"
             // Not release's, which initWith copied: this build has its own application ID and installs beside it.
             authCallbackScheme("pubkyapp-minified")
+            // Never reports crashes, even if a DSN is supplied to the Gradle invocation.
+            buildConfigField("boolean", "CRASH_REPORTING_ENABLED", "false")
+            buildConfigField("String", "SENTRY_DSN", "\"\"")
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
             // What the minified smoke test calls that the app does not use yet, and the test APK's own R8 rules.
@@ -92,6 +125,8 @@ android {
             initWith(getByName("release"))
             applicationIdSuffix = ".benchmark"
             authCallbackScheme("pubkyapp-benchmark")
+            buildConfigField("boolean", "CRASH_REPORTING_ENABLED", "false")
+            buildConfigField("String", "SENTRY_DSN", "\"\"")
             signingConfig = signingConfigs.getByName("debug")
             isProfileable = true
             matchingFallbacks += listOf("release")
@@ -103,6 +138,8 @@ android {
             initWith(getByName("release"))
             applicationIdSuffix = ".shrunk"
             authCallbackScheme("pubkyapp-shrunk")
+            buildConfigField("boolean", "CRASH_REPORTING_ENABLED", "false")
+            buildConfigField("String", "SENTRY_DSN", "\"\"")
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
             proguardFiles("proguard-shrunk.pro")
@@ -186,6 +223,7 @@ dependencies {
     implementation(libs.coil.core)
     implementation(libs.coil.network.okhttp)
     implementation(libs.libphonenumber)
+    implementation(libs.sentry.android.core)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)

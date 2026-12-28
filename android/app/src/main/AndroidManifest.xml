@@ -54,6 +54,16 @@
                     android:scheme="${authCallbackScheme}" />
             </intent-filter>
         </activity>
+        <!-- Sentry's ContentProviders run before Application.onCreate; remove both so auto-init is off and no SDK
+             class is touched until CrashReporting.start runs on a release build carrying a DSN. -->
+        <provider
+            android:name="io.sentry.android.core.SentryInitProvider"
+            android:authorities="${applicationId}.SentryInitProvider"
+            tools:node="remove" />
+        <provider
+            android:name="io.sentry.android.core.SentryPerformanceProvider"
+            android:authorities="${applicationId}.SentryPerformanceProvider"
+            tools:node="remove" />
     </application>
 
 </manifest>

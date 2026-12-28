@@ -165,6 +165,9 @@ class DebugPubkyApplication : PubkyApplication() {
         if (scriptedNexus.isInitialized()) container.trimMemory(scriptedNexus.value.repository.cache, level)
     }
 
+    /** Debug and shrunk builds never start crash reporting. */
+    override fun startCrashReporting() = Unit
+
     override fun onCreate() {
         super.onCreate()
         registerActivityLifecycleCallbacks(LaunchExtras())
