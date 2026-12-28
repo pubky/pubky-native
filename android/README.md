@@ -843,13 +843,13 @@ nothing was drawn or recomposed, until the end of the trace (longest text 3 time
 in runs 1 and 2. The traces point to Compose's prefetching for lazy lists (`AndroidPrefetchScheduler` in Compose Foundation 1.13.1):
 
 - Each empty frame runs a callback of some 10 microseconds, and a message posted right after it asks for the next frame. That is what the
-  scheduler does while a request waits for a frame with room for it. The Recomposer has no part in those frames, and the app's own code has no
+  scheduler would do while a request waits for a frame with room for it. The Recomposer has no part in those frames, and the app's own code has no
   frame callback on these screens.
 - The six iterations are those with the fewest prefetches of their measurement: Home prefetched 10 times and then never again,
   against 41 to 43 times in its other nine iterations. In two of the six there was no prefetch at all.
 
-Why a request then stays in the queue without being run is unknown. The table does not count empty frames: it has only frames that were
-drawn.
+The pattern fits a request that waits and is never run. That one was waiting was not seen in the traces, and why it would be is unknown.
+The table does not count empty frames: it has only frames that were drawn.
 
 ## Pins
 
@@ -2612,7 +2612,7 @@ Where Android departs from iOS, and why:
 height at most; Cancel and Publish Article stay. When one layout takes the other's place the field keeps its focus and its caret's line is
 brought into sight; another height of the ordinary layout moves nothing. `ComposerScreenTest` checks that line at 320 x 480 dp with twice the text size, also after a
 failed publish, with a keyboard of 260 dp that the test makes up as window insets. CI's emulator says that it has a hardware keyboard and shows its own all the same, and there the same line is
-checked over that one: the test fails where none is shown, and the run's output says where it began (`device-keyboard`). No keyboard has been checked by hand.
+checked over that one: the test fails where none is shown, and the run's output says where it began (`device-keyboard`). The article form on such a low screen has not been checked by hand with a keyboard.
 
 Pictures inside the body cannot be added, which is a gap on iOS too, and an edit cannot change the cover.
 
