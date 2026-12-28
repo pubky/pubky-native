@@ -700,23 +700,28 @@ struct FaultyTimelinePageTests {
         #expect(shown(model) == list.readable)
     }
 
-    /// Twelve bookmarks, of which Nexus answers the fourth twice: thirteen entries, ten on the first page.
+    /// Nineteen bookmarks, of which Nexus answers the fourth twice: twenty entries, two full pages. An offset that counted
+    /// only the posts kept would leave the last one off the second page.
     @Test func aRepeatedBookmarkDoesNotEndTheList() async {
-        let list = FaultyList(prefix: "P", total: 12)
+        let list = FaultyList(prefix: "P", total: 19)
         let http = FakeHTTPClient { request in
             guard request.url?.path.hasSuffix("/v1/stream/posts/by_ids") == true else { return list.answer(request) }
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             let asked = Set(body?["post_ids"] as? [String] ?? [])
-            let answer = (0..<12).filter { asked.contains("\(author):P\($0)") }.flatMap { $0 == 3 ? [3, 3] : [$0] }
+            let answer = (0..<19).filter { asked.contains("\(author):P\($0)") }.flatMap { $0 == 3 ? [3, 3] : [$0] }
             return .http(status: 200, body: NexusFixtures.data(answer.map(list.post)))
         }
-        let uris = (0..<12).map { "pubky://\(author)/pub/social/v1/posts/P\($0)" }
+        let uris = (0..<19).map { "pubky://\(author)/pub/social/v1/posts/P\($0)" }
         let model = await loaded(repository(http, bookmarkURIs: { _ in uris }), FeedFilter(bookmarks: true))
         #expect(model.posts.count == 9)
         #expect(!model.reachedEnd)
 
         await model.loadMore()
-        #expect(shown(model) == list.readable, "the second page starts at the eleventh entry: none skipped, none twice")
+        #expect(shown(model) == list.readable, "the second page is the eleventh entry to the twentieth")
+        #expect(!model.reachedEnd, "it was full")
+
+        await model.loadMore()
+        #expect(shown(model) == list.readable)
         #expect(model.reachedEnd)
     }
 }

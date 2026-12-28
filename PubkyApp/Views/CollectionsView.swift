@@ -219,7 +219,8 @@ struct CollectionsView: View {
                         PostCardView(post: post, endpoints: endpoints)
                     }
                 }
-                if !feed.reachedEnd {
+                // `posts` can be one just created here alone: an empty `feed` has nothing to page on from.
+                if !feed.posts.isEmpty, !feed.reachedEnd {
                     Button {
                         Task { await feed.loadMore() }
                     } label: {

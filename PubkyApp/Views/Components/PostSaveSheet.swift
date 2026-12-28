@@ -269,7 +269,8 @@ struct PostSaveSheet: View {
                 }
             }
         }
-        if localCollections.ownList.phase == .loaded, !localCollections.ownList.reachedEnd {
+        // An empty list has nothing to page on from, also when its end is not known (`TimelinePage.returned`).
+        if localCollections.ownList.phase == .loaded, !localCollections.ownList.posts.isEmpty, !localCollections.ownList.reachedEnd {
             SaveTargetRow(icon: nil, title: "Load more", isSaved: false, isBusy: localCollections.ownList.isLoadingMore, identifier: AccessibilityID.saveLoadMore) {
                 Task { await localCollections.ownList.loadMore() }
             }
