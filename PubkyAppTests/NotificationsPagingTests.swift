@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import PubkyApp
 
@@ -7,7 +8,8 @@ private let author = NexusFixtures.author
 
 /// A notification stream with `total` entries, newest first, `perPage` per request, served like Nexus does:
 /// `start` is the newest timestamp to return and `end` the oldest, both included, so `end` alone gives the newest page
-/// again. `type(index)` picks each entry's type, `time(index)` its timestamp.
+/// again. `type(index)` picks each entry's type, `time(index)` its timestamp. Two types stand for faults that take up a
+/// place in the page: "malformed" has no body, and "repeated" is the entry before it once more.
 private final class NotificationStream: @unchecked Sendable {
     let total: Int
     private let type: @Sendable (Int) -> String
@@ -26,6 +28,8 @@ private final class NotificationStream: @unchecked Sendable {
     private func entry(_ index: Int) -> [String: Any] {
         let kind = type(index)
         switch kind {
+        case "malformed": return ["timestamp": time(index)]
+        case "repeated": return entry(index - 1)
         case "follow": return ["timestamp": time(index), "body": ["type": kind, "followed_by": followedBy]]
         default: return ["timestamp": time(index), "body": ["type": kind, "mentioned_by": author, "post_uri": "pubky://\(viewer)/pub/pubky.app/posts/P\(index)", "post_kind": "short"]]
         }
@@ -68,8 +72,8 @@ private func requestedActorIDs(_ http: FakeHTTPClient) -> [[String]] {
 }
 
 @MainActor
-private func makeModel(_ http: FakeHTTPClient) -> NotificationsModel {
-    let repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+private func makeModel(_ http: any HTTPClient, cache: NexusCache = .inMemoryOnly()) -> NotificationsModel {
+    let repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: cache)
     return NotificationsModel(repository: repository, pubky: viewer, defaults: nil)
 }
 
@@ -104,6 +108,129 @@ struct NotificationsPagingTests {
 
         #expect(model.items.map(\.body.postURI) == (0..<total).map { "pubky://\(viewer)/pub/pubky.app/posts/P\($0)" }, "none skipped, none twice")
         #expect(model.reachedEnd)
+    }
+
+    /// The fault is in the first page or in the second.
+    @Test(arguments: ["malformed", "repeated"], [5, NexusPolicy.notificationsPerPage + 10])
+    func aFaultyEntryInAFullPageDoesNotEndTheList(fault: String, at faulty: Int) async {
+        let total = 3 * perPage + 5
+        let model = makeModel(FakeHTTPClient(NotificationStream(total: total, type: { $0 == faulty ? fault : "follow" }).responder()))
+        await model.onAppear()
+        for _ in 0..<10 { await model.loadMore() }
+
+        #expect(model.items.map(\.timestamp) == (0..<total).filter { $0 != faulty }.map(NotificationStream.timestamp), "every readable one, once")
+        #expect(model.reachedEnd)
+    }
+
+    @Test(arguments: ["malformed", "repeated"])
+    func aFaultyEntryInACachedFullPageDoesNotEndTheList(fault: String) async {
+        let total = 2 * perPage
+        let http = FakeHTTPClient(NotificationStream(total: total, type: { $0 == 5 ? fault : "follow" }).responder())
+        let cache = NexusCache.inMemoryOnly()
+        await makeModel(http, cache: cache).onAppear()
+
+        let model = makeModel(http, cache: cache)
+        await model.onAppear()
+        #expect(notificationRequests(http) == 1, "the first page came from the cache")
+        for _ in 0..<10 { await model.loadMore() }
+
+        #expect(model.items.map(\.timestamp) == (0..<total).filter { $0 != 5 }.map(NotificationStream.timestamp))
+        #expect(model.reachedEnd)
+    }
+
+    @Test func aCachedShortPageIsTheEnd() async {
+        let http = FakeHTTPClient(NotificationStream(total: 5).responder())
+        let cache = NexusCache.inMemoryOnly()
+        await makeModel(http, cache: cache).onAppear()
+
+        let model = makeModel(http, cache: cache)
+        await model.onAppear()
+        await model.loadMore()
+        #expect(model.items.count == 5)
+        #expect(model.reachedEnd)
+        #expect(notificationRequests(http) == 1, "nothing is asked for again")
+    }
+
+    /// Builds before `NotificationsPage` cached the entries alone.
+    @Test func aPageCachedByAnOlderBuildIsReadAgainFromNexus() async throws {
+        let stream = NotificationStream(total: perPage)
+        let cache = NexusCache.inMemoryOnly()
+        let old = try JSONDecoder().decode([NexusNotification].self, from: stream.page(start: nil, end: nil))
+        await cache.write(old, key: NexusRepository.Key.notifications(viewer))
+        await cache.trimMemory() // a new launch: only the file is left
+
+        let http = FakeHTTPClient(stream.responder())
+        let model = makeModel(http, cache: cache)
+        await model.onAppear()
+        #expect(model.phase == .loaded)
+        #expect(model.items == old)
+        #expect(notificationRequests(http) == 1, "a miss, not an error")
+    }
+
+    /// What becomes of the page that was under way when a refresh replaced the list.
+    enum OvertakenPage: CaseIterable, Sendable { case full, short, failed }
+
+    @Test(arguments: OvertakenPage.allCases)
+    func aPageOvertakenByARefreshIsDroppedAndTheNewListPages(overtaken: OvertakenPage) async throws {
+        let total = overtaken == .short ? perPage + 5 : 3 * perPage
+        // More than a page arrives before the refresh, so the old page does not continue the new list.
+        let arrived = perPage + 10
+        let refreshed = NotificationStream(total: total + arrived, time: { NotificationStream.timestamp($0 - arrived) })
+        let all = (0..<total + arrived).map { NotificationStream.timestamp($0 - arrived) }
+        let oldCursor = NotificationStream.timestamp(perPage - 1)
+        let stream = OSAllocatedUnfairLock(initialState: NotificationStream(total: total))
+        let http = HoldingHTTPClient(FakeHTTPClient { request in
+            if overtaken == .failed, timestampParameter(request, "start") == oldCursor { return .failure }
+            return stream.withLock { $0 }.responder()(request)
+        })
+        let model = makeModel(http)
+        await model.onAppear()
+
+        http.holdNotificationPages = true
+        let old = Task { await model.loadMore() }
+        try await http.waitUntilHeld()
+        stream.withLock { $0 = refreshed }
+        await model.refresh()
+        #expect(model.items.map(\.timestamp) == Array(all.prefix(perPage)))
+        #expect(!model.isLoadingMore, "the page under way does not hold up the new list")
+
+        let new = Task { await model.loadMore() }
+        try await http.waitUntilHeld(2)
+        http.releaseFirst()
+        await old.value
+        #expect(model.items.map(\.timestamp) == Array(all.prefix(perPage)), "the old page was dropped")
+        #expect(!model.reachedEnd)
+        #expect(model.pagingError == nil)
+        #expect(model.isLoadingMore, "the new list's own page is still under way")
+
+        http.release()
+        await new.value
+        #expect(!model.isLoadingMore)
+        for _ in 0..<10 { await model.loadMore() }
+        #expect(model.items.map(\.timestamp) == all, "no gap")
+        #expect(model.reachedEnd)
+    }
+
+    @Test func aFailedRefreshLeavesTheListAndThePageUnderWay() async throws {
+        let answers = NotificationStream(total: 3 * perPage).responder()
+        let isDown = OSAllocatedUnfairLock(initialState: false)
+        let http = HoldingHTTPClient(FakeHTTPClient { request in isDown.withLock { $0 } ? .failure : answers(request) })
+        let model = makeModel(http)
+        await model.onAppear()
+
+        http.holdNotificationPages = true
+        let paging = Task { await model.loadMore() }
+        try await http.waitUntilHeld()
+        isDown.withLock { $0 = true }
+        await model.refresh()
+        #expect(model.items.count == perPage)
+        #expect(model.isLoadingMore)
+
+        isDown.withLock { $0 = false }
+        http.release()
+        await paging.value
+        #expect(model.items.count == listed(pages: 2), "the page still landed")
+        #expect(!model.isLoadingMore)
     }
 
     @Test func onlyTheLastVisibleRowPages() async {
@@ -330,8 +457,8 @@ struct NotificationsPagingTests {
     }
 }
 
-/// Holds notification-page responses (after the first) until released, so a test can cancel the caller while the
-/// request is in flight. Like `URLSession`, a cancelled caller sees `URLError.cancelled`.
+/// Holds the requests for older notification pages until released, so a test can cancel the caller or refresh the list
+/// while one is in flight. Like `URLSession`, a cancelled caller sees `URLError.cancelled`.
 private final class HoldingHTTPClient: HTTPClient, @unchecked Sendable {
     private let inner: FakeHTTPClient
     private let lock = NSLock()
@@ -346,19 +473,27 @@ private final class HoldingHTTPClient: HTTPClient, @unchecked Sendable {
     }
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        if holdNotificationPages, request.url?.path.hasSuffix("/notifications") == true {
+        if holdNotificationPages, request.url?.path.hasSuffix("/notifications") == true, timestampParameter(request, "start") != nil {
             await withCheckedContinuation { continuation in lock.withLock { continuations.append(continuation) } }
             if Task.isCancelled { throw URLError(.cancelled) }
         }
         return try await inner.data(for: request)
     }
 
-    func waitUntilHeld() async throws {
+    func waitUntilHeld(_ count: Int = 1) async throws {
         for _ in 0..<400 {
-            if lock.withLock({ !continuations.isEmpty }) { return }
+            if lock.withLock({ continuations.count >= count }) { return }
             try await Task.sleep(for: .milliseconds(5))
         }
         Issue.record("the request never reached the client")
+    }
+
+    /// Lets the request held longest go on; later ones are still held.
+    func releaseFirst() {
+        let first = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            continuations.isEmpty ? nil : continuations.removeFirst()
+        }
+        first?.resume()
     }
 
     func release() {

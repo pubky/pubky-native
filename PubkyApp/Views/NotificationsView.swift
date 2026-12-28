@@ -117,7 +117,8 @@ struct NotificationsView: View {
                         LazyVStack(spacing: Spacing.s4) {
                             ForEach(model.visible) { item in
                                 row(item)
-                                    .task { await model.loadMoreIfNeeded(currentItem: item) }
+                                    // Again when a refresh replaced the list: a page this row had asked for was dropped.
+                                    .task(id: model.generation) { await model.loadMoreIfNeeded(currentItem: item) }
                             }
                             if model.isLoadingMore {
                                 ProgressView().tint(Color.baseBrand).frame(maxWidth: .infinity)
@@ -138,8 +139,8 @@ struct NotificationsView: View {
             await model.onAppear()
             model.markSeen()
         }
-        // Keyed by page count and filter: a filter that hides the loaded tail keeps fetching, and rows it newly shows get their actors.
-        .task(id: FillKey(count: model.items.count, filter: model.typeFilter)) { await model.fillVisibleRows() }
+        // Keyed by list, page count and filter: a refresh drops the page under way, a filter that hides the loaded tail keeps fetching, and rows it newly shows get their actors.
+        .task(id: FillKey(generation: model.generation, count: model.items.count, filter: model.typeFilter)) { await model.fillVisibleRows() }
         // Only a newer first row (a refresh) has anything new to mark; older pages appended below cannot.
         .onChange(of: model.items.first?.id) { _, _ in model.markSeen() }
         .accessibilityElement(children: .contain)
@@ -147,6 +148,7 @@ struct NotificationsView: View {
     }
 
     private struct FillKey: Hashable {
+        let generation: Int
         let count: Int
         let filter: String?
     }

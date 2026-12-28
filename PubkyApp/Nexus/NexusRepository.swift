@@ -76,6 +76,17 @@ struct TimelinePage: Equatable, Sendable, Codable {
     }
 }
 
+/// One page of notifications. The first one is cached as a unit; a build before this type cached a bare array, which
+/// does not decode as one and so counts as a miss.
+struct NotificationsPage: Equatable, Sendable, Codable {
+    let items: [NexusNotification]
+    /// How many entries Nexus returned, the malformed and repeated ones that `items` leaves out included.
+    let returned: Int
+
+    /// Only a short page from Nexus is the end of the list.
+    var isLast: Bool { returned < NexusPolicy.notificationsPerPage }
+}
+
 /// Reads from Nexus with a local-first cache in front. Every public method is pure IO plus cache
 /// bookkeeping; state and presentation live in the models.
 struct NexusRepository: Sendable {
@@ -430,15 +441,16 @@ struct NexusRepository: Sendable {
 
     // MARK: Notifications
 
-    func cachedNotifications(_ pubky: String) async -> LocalFirstRead<[NexusNotification]> {
-        await cache.localFirst([NexusNotification].self, key: Key.notifications(pubky), ttl: NexusPolicy.hotTTL)
+    func cachedNotifications(_ pubky: String) async -> LocalFirstRead<NotificationsPage> {
+        await cache.localFirst(NotificationsPage.self, key: Key.notifications(pubky), ttl: NexusPolicy.hotTTL)
     }
 
     /// Newest page, cached; `start` pages older, from that timestamp on (itself included), and is not cached.
-    func fetchNotifications(_ pubky: String, start: NexusTimestamp? = nil) async throws(NexusError) -> [NexusNotification] {
-        let items = try await client.getLossy(NexusNotification.self, from: endpoints.notifications(pubky, limit: NexusPolicy.notificationsPerPage, start: start)).uniqued(by: \.id)
-        if start == nil { await cache.write(items, key: Key.notifications(pubky)) }
-        return items
+    func fetchNotifications(_ pubky: String, start: NexusTimestamp? = nil) async throws(NexusError) -> NotificationsPage {
+        let entries = try await client.get(LossyArray<NexusNotification>.self, from: endpoints.notifications(pubky, limit: NexusPolicy.notificationsPerPage, start: start))
+        let page = NotificationsPage(items: entries.elements.uniqued(by: \.id), returned: entries.received)
+        if start == nil { await cache.write(page, key: Key.notifications(pubky)) }
+        return page
     }
 
     // MARK: Collections
