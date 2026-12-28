@@ -15,8 +15,8 @@ it work by hand or a decision:
   relay or a public homeserver. The checks are listed in [`android-wallet-contracts.md`](android-wallet-contracts.md).
   M4 also repeats M2's measurements on the finished reader and composer.
 - M5: a sign-up with a real SMS code and a real wallet. Homegate is a stand-in in every test.
-- M6: a TalkBack run by hand and a second client against the real services; the parity rows without a milestone and the
-  crash reporting decision ("Still open", below).
+- M6: a TalkBack run by hand and a second client against the real services; the crash reporting decision ("Still open",
+  below).
 - For all of them: a look at the real account on an emulator, for which `android/README.md` lists the steps ("Real
   account"), each marked not run.
 
@@ -52,7 +52,7 @@ wait for. [`android/README.md`](../android/README.md) has the Android layout, pi
 | M3 · Returning accounts | Restore a session, migrate a legacy account and load viewer preferences safely | M1, Android wallet contract checks | Code merged; its testnet scenarios pass in CI (#139, #140). Open: both wallets on an emulator |
 | M4 · Daily-use alpha | Sign in with either wallet, read, post and reply without duplicate writes | M2 and M3, wallet tests on the emulator | Code merged; writing passes against the testnet and a simulated Nexus (#168). Open: both real wallets, M2's measurements again |
 | M5 · New users and media | Onboard, follow, edit a profile, attach media and publish articles | M4 | Code merged. Open: a sign-up with a real SMS code and wallet |
-| M6 · Closed beta | Complete discovery, social, settings and account journeys against the iOS baseline | M5, a documented parity review | Code merged and audited against the iPhone app (#234, #235). Open: TalkBack by hand, a second client, rows without a milestone, crash reporting |
+| M6 · Closed beta | Complete discovery, social, settings and account journeys against the iOS baseline | M5, a documented parity review | Code merged and audited against the iPhone app (#234, #235). Open: TalkBack by hand, a second client, crash reporting |
 | M7 · Release candidate | Install, upgrade and recover with release settings | M6, release evidence | In progress: the release and minified builds show the real app, and CI runs its features after R8 in a test-only build. A CI run that installs such builds over each other, an update and a higher-version recovery build, is there; all are one source and signed with the debug key. Open: signed builds, every journey and the update on them, and an update from a released version |
 
 M2 and M3 can run in parallel and join at M4. Forecast dates from actual delivery after M2 and again after M4, not
@@ -205,14 +205,14 @@ Exit criteria: onboarding resumes after an interruption and survives edits from 
 URL and digest match the `v1_create_file` vectors; memory holds at 100 MiB; empty, oversize and unsupported inputs,
 cancellation, low disk, process interruption, identical retries, cleanup and the playback lifecycle are tested.
 
-## M6 · Closed beta and parity audit (R4 to R6, S3 to S6, Q1, Q2)
+## M6 · Closed beta and parity audit (R4 to R6, S3 to S6, Q1)
 
 - Hot, search, saved feeds, notifications and read markers, private bookmarks, collections, preferences and mute
   editing, moderation, reports, feedback, legal pages and confirmed account deletion, which preserves the user's key.
-- The audit covers every in-scope parity row. The rows brought into scope on 21 December 2026, which are gaps on iOS
-  too, have no milestone of their own yet (see "Still open"): browsing signed out (A5), saved drafts across devices
-  (W10), share into Pubky (W11) and appearance (Q4). Language switching (Q2) is tracked as a gap on both native apps;
-  the web team owns the translation catalog and the shipping locales, the native apps own the wiring.
+- The audit covers every in-scope parity row. Decided 28 December 2026: the closed beta does not wait for browsing
+  signed out (A5), saved drafts across devices (W10), share into Pubky (W11), other languages (Q2), a light theme (Q4),
+  or the YouTube, Vimeo and X embeds (R8); the embeds come first afterwards. Language switching (Q2) remains a gap on
+  both native apps; the web team owns the translation catalog and the shipping locales, the native apps own the wiring.
 - Crash reporting (decided 28 December 2026): release-only Sentry in the beta, with iOS's privacy scrubbing (`app.pubky.observability`, `android/README.md` "Crash reporting"). Wired and off by default until the Sentry project and DSN exist (no DSN starts nothing and loads no SDK class; `debug`, `minified`, `benchmark` and `shrunk` never report; NDK minidumps are omitted because stack memory cannot be scrubbed). Still open: the Sentry project and DSN, restricted R8 mappings, native symbols matched to builds, explicitly authorised uploads and verified symbolication, and the store's privacy disclosure matching what is collected.
 
 Exit criteria: an audit against the current iPhone app, including deep links and privacy; TalkBack, large text, focus,
@@ -242,14 +242,16 @@ Exit criteria:
 | 21 December 2026 | Parity rows: sign-up through Ring and Bitkit only, no invite links for now (A1); post length counted as web does, typing stops at the limit (W2); embeds as web, loaded on tap (R8); the web team owns translations (Q2). |
 | 21 December 2026 | Release application ID `app.pubky.mobile`, the iOS bundle ID. Pubky's Tauri app (`pubky/pubky-app-wrapped`) declares `app.pubky.apps`, so the two would install side by side. |
 | 21 December 2026 | Minimum Android version: API 28 (Android 9). |
+| 28 December 2026 | The Android beta does not wait for browsing signed out (A5), drafts across devices (W10), share into Pubky (W11), other languages (Q2), a light theme (Q4), or the YouTube, Vimeo and X embeds (R8). The embeds come first afterwards. |
 
 Still open:
 
 - Who owns distribution: the Play Console account and the signing key. The approved plan confirmed this in M1; the
   maintainer deferred it on 21 December 2026 without naming an owner. Needed by M7; the release build is unsigned until
   then.
-- Which milestone builds the rows brought into scope on 21 December 2026 (A5, W10, W11, Q4) and the embeds decided
-  for R8. They must be done or explicitly excepted by the M6 audit; none is assigned to a milestone yet.
+- When after the beta the deferred rows are built: the YouTube, Vimeo and X embeds (R8) come first; browsing signed out
+  (A5), drafts across devices (W10), share into Pubky (W11), other languages (Q2) and a light theme (Q4) follow, with
+  no milestone assigned yet.
 - Crash reporting: decided (release-only Sentry in the beta, wired and off without a DSN); waiting for the Sentry
   project and DSN. R8 mappings, native symbols, authorised uploads, verified symbolication and the store's privacy
   disclosure stay open.

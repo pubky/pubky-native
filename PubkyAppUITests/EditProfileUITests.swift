@@ -47,6 +47,29 @@ final class EditProfileUITests: XCTestCase {
         waitForExpectations(timeout: timeout)
     }
 
+    /// Types `text` into a focused field, waits for its value to reach `expected`, and optionally sends Return once
+    /// every character has arrived. Bundling `\n` with the text in one `typeText` call lets Return resign first
+    /// responder at 60 keys/s while SwiftUI is still laying out an inline validation change (`Invalid URL` on `@` and
+    /// its removal on `@s`), dropping trailing letters before the keyboard closes.
+    private func type(
+        _ text: String,
+        into field: XCUIElement,
+        expecting expected: String,
+        submit: Bool = false,
+        timeout: TimeInterval = 5,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        field.typeText(text)
+        let predicate = NSPredicate(format: "value == %@", expected)
+        _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: field)], timeout: timeout)
+        XCTAssertEqual(field.value as? String, expected, file: file, line: line)
+        if submit {
+            field.typeText("\n")
+            XCTAssertEqual(field.value as? String, expected, file: file, line: line)
+        }
+    }
+
     func testEditProfile() {
         let app = launch(["-uiAvatarSampleImage", "-uiFailProfileWrites", "1"])
         openOwnProfile(app)
@@ -61,8 +84,7 @@ final class EditProfileUITests: XCTestCase {
         let name = app.textFields["editProfile.name"]
         XCTAssertEqual(name.value as? String, "Satoshi")
         name.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        name.typeText(" 21\n")
-        XCTAssertEqual(name.value as? String, "Satoshi 21")
+        type(" 21", into: name, expecting: "Satoshi 21", submit: true)
 
         // "Add link": Twitter, then its row takes an @handle.
         let addLink = app.buttons["editProfile.addLink"]
@@ -73,10 +95,10 @@ final class EditProfileUITests: XCTestCase {
         let saveLink = app.buttons["editProfile.saveLink"]
         XCTAssertFalse(saveLink.isEnabled, "nothing typed yet")
         label.tap()
-        label.typeText("Twitter")
+        type("Twitter", into: label, expecting: "Twitter")
         let url = app.textFields["editProfile.newLinkURL"]
         url.tap()
-        url.typeText("https://x.com/satoshi")
+        type("https://x.com/satoshi", into: url, expecting: "https://x.com/satoshi")
         XCTAssertTrue(saveLink.isEnabled)
         saveLink.tap()
         XCTAssertTrue(label.waitForNonExistence(timeout: 5), "the sheet closed")
@@ -87,11 +109,14 @@ final class EditProfileUITests: XCTestCase {
         XCTAssertEqual(twitter.value as? String, "https://x.com/satoshi")
         reveal(twitter, in: app)
         twitter.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        twitter.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "https://x.com/satoshi".count))
+        type(
+            String(repeating: XCUIKeyboardKey.delete.rawValue, count: "https://x.com/satoshi".count),
+            into: twitter,
+            expecting: "@user"
+        )
         XCTAssertEqual(twitter.placeholderValue, "@user", "the X row's placeholder")
         XCTAssertEqual(twitter.value as? String, "@user", "an empty field reports its placeholder: the row is empty")
-        twitter.typeText("@satoshi\n")
-        XCTAssertEqual(twitter.value as? String, "@satoshi")
+        type("@satoshi", into: twitter, expecting: "@satoshi", submit: true)
 
         // A picture: the sample, cropped to its centre.
         let avatarAction = app.buttons["editProfile.avatarAction"]

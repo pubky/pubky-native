@@ -98,7 +98,13 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - A run of that account code against a homeserver that exists only for the run, with a stand-in for the wallet (see
   [The account against a testnet](#the-account-against-a-testnet)).
 
-Not yet: signing and a launcher icon.
+- The launcher icon (`app/src/main/res/mipmap-anydpi/ic_launcher.xml`, `ic_launcher_background.xml`,
+  `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`): an adaptive icon with a monochrome layer, derived from
+  `PubkyApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png` using the exact vector mark in
+  `PubkyLogo.imageset/pubky-logo.svg` (`#C8FF00` on `#05050A`, scaled to the iPhone icon's 620/1024 proportion inside
+  the 72 dp visible area so all artwork stays inside the 66 dp safe zone).
+
+Not yet: signing.
 
 ## Layout
 
