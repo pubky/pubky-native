@@ -96,6 +96,18 @@ class TelemetryScrubberTest {
             "file \"${TelemetryScrubber.PATH_REDACTED}\" missing",
             TelemetryScrubber.scrub("file \"file:///data/user/0/My(Private)File.jpg\" missing"),
         )
+        assertEquals(
+            TelemetryScrubber.PATH_REDACTED,
+            TelemetryScrubber.scrub("/storage/emulated/0/Download/O'Connor medical record.pdf"),
+        )
+        assertEquals(
+            "uri ${TelemetryScrubber.PATH_REDACTED}: unreadable",
+            TelemetryScrubber.scrub("uri file:/storage/emulated/0/DCIM/Alice.jpg: unreadable"),
+        )
+        assertEquals(
+            "cannot read '${TelemetryScrubber.PATH_REDACTED}: open failed",
+            TelemetryScrubber.scrub("cannot read '/storage/emulated/0/Download/O'Connor.pdf': open failed"),
+        )
     }
 
     @Test
@@ -124,6 +136,8 @@ class TelemetryScrubberTest {
         assertEquals(text, TelemetryScrubber.scrub(text))
         val uuid = "request f47ac10b-58cc-4372-a567-0e02b2c3d479 timed out on /v1/static/files/abc"
         assertEquals(uuid, TelemetryScrubber.scrub(uuid))
+        val http = "GET https://nexus.example/v0/data/x returned 200"
+        assertEquals(http, TelemetryScrubber.scrub(http))
     }
 
     @Test

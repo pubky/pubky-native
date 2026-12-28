@@ -23,18 +23,19 @@ object TelemetryScrubber {
 
     /**
      * Applied in order: URI forms first so a key inside one is redacted with its whole URI; then
-     * device file URIs and filesystem paths (consuming spaces and parentheses up to a quote, line
-     * break, angle bracket or `: ` so names like `Alice Smith.jpg` or `My(Private)File.jpg` cannot
-     * leak, without touching HTTP API paths such as `/v0/stream/posts`); then bare keys, emails,
-     * invite codes (4-4-4 codes requiring at least one letter so all-digit groups go to the phone
-     * rule) and phone numbers.
+     * device file URIs (`file:/`, `file://`, `content://`) and filesystem paths (consuming spaces,
+     * apostrophes and parentheses up to a double quote, line break, angle bracket or `: ` so names
+     * like `Alice Smith.jpg`, `O'Connor medical record.pdf` or `My(Private)File.jpg` cannot leak,
+     * without touching HTTP URLs such as `https://nexus.example/v0/data/x` or API paths such as
+     * `/v0/stream/posts`); then bare keys, emails, invite codes (4-4-4 codes requiring at least
+     * one letter so all-digit groups go to the phone rule) and phone numbers.
      */
     private val patterns: List<Pair<Regex, String>> = listOf(
         Regex("""\bpubky://[^\s"'<>]+""", RegexOption.IGNORE_CASE) to PUBKY_REDACTED,
         Regex("""\bhttps?://_pubky\.[^\s"'<>]+""", RegexOption.IGNORE_CASE) to PUBKY_REDACTED,
         Regex("""\bpubky[$Z32]{52}(?:/[^\s"'<>]*)?""", RegexOption.IGNORE_CASE) to PUBKY_REDACTED,
-        Regex("""\b(?:file|content)://(?:(?!:\s)[^\r\n"'<>])+""", RegexOption.IGNORE_CASE) to PATH_REDACTED,
-        Regex("""(?<![A-Za-z0-9._~:/-])/(?:data|storage|sdcard|mnt|Users|home|var|tmp|private)/(?:(?!:\s)[^\r\n"'<>])+""") to PATH_REDACTED,
+        Regex("""\b(?:file:/|content://)(?:(?!:\s)[^\r\n"<>])+""", RegexOption.IGNORE_CASE) to PATH_REDACTED,
+        Regex("""(?<![A-Za-z0-9._~:/-])/(?:data|storage|sdcard|mnt|Users|home|var|tmp|private)/(?:(?!:\s)[^\r\n"<>])+""") to PATH_REDACTED,
         Regex("""\b[$Z32]{52}\b""", RegexOption.IGNORE_CASE) to PUBKY_REDACTED,
         Regex("""\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b""", RegexOption.IGNORE_CASE) to EMAIL_REDACTED,
         Regex("""\b(?:signup_token|signup_code|invite_code|invite)=[^\s"'<>&#]+""", RegexOption.IGNORE_CASE) to INVITE_REDACTED,
