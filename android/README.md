@@ -27,8 +27,9 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   its reading view (see [Articles and collections](#articles-and-collections)). A [real account's](#real-account) feed is under
   its own mutes and blur setting. A post's
   first web link has a card (see [Link previews](#link-previews)); players for YouTube and Vimeo, and X posts, are missing.
-  The reader chooses the reach, sort and content in the filter drawer (see [Filters](#filters)), or one of their saved feeds
-  in the tabs under the top bar (see [Saved feeds](#saved-feeds)).
+  The reader chooses the reach, sort and content in the filter drawer (see [Filters](#filters)), opens suggestions, hot
+  tags, `vibes.pubky.app` and Feedback from the discovery drawer (see [Discovery](#discovery)), or picks one of their saved
+  feeds in the tabs under the top bar (see [Saved feeds](#saved-feeds)).
 - Hot, on the data Home reads (see [Hot](#hot)): the hot tags, the active users and the trending posts.
 - Search, on the same data (see [Search](#search)): tags, people and posts for a text, and what carries the chosen tags.
 - What a feed needs before it may show real people's posts: moderated posts and flagged people's pictures are blurred until the
@@ -1022,12 +1023,48 @@ Collections, Articles, Images, Videos, Links, Files), with iOS's icons and a che
 
 Where it departs from iOS:
 
-- No discovery drawer.
 - The drawer is 256 dp wide, where iOS's is 224, and its options are at least 48 dp high, Android's smallest target.
 - Android restores the filter after process death; iOS, relaunched, starts from the default.
 
 Covered by `HomeTimelineViewModelTest`, `FeedFilterTest` and `SyntheticNexusTest` (JVM) and by `HomeFiltersJourneyTest`
 (emulator).
+
+### Discovery
+
+`app.pubky.discovery` is the iPhone app's `DiscoveryDrawerView` and `DiscoveryModel` (`DiscoveryDrawer`,
+`DiscoveryViewModel`), opened from the lightbulb button at the trailing end of Home's top bar and sliding in from the
+trailing edge in the same `SideDrawer` dialog window as [Filters](#filters).
+
+- Four sections in iOS's order and words: **Who to follow** (up to three recommended people from
+  `v1/stream/users?source=recommended`, with `Avatar` moderation blur and `FollowCircle`), **Hot tags** (up to three
+  from `v1/tags/hot`, using `TagButton`), **Experimental** ("Get a taste of the future." and "Try vibes.pubky.app"
+  opening `https://vibes.pubky.app/` through `LocalExternalLinks`), and **Feedback** ("What do you think about Pubky?",
+  opening the existing feedback form through `LocalSupport`).
+- Tapping a person closes the drawer and opens their profile; tapping a tag closes the drawer and opens Search with
+  that tag. Following a suggestion updates the button immediately through `LocalFollows` and invalidates the cached
+  profile views and discovery page (`discovery:<viewer>`).
+- Local-first cache (`NexusRepository.cachedDiscovery` / `fetchDiscovery`, `USER_TTL`): fresh cache renders with no
+  request, stale cache renders while refreshing, a failed first load shows "Couldn't load suggestions." while leaving
+  the rest of the drawer and Home usable, reopening retries, and no second request starts while one is already running.
+  One holder belongs to one viewer; rotation keeps the drawer open without extra requests while its cache is fresh
+  (after a failed load, or a follow that dropped the cache entry, recreating the drawer loads again), and an account
+  change drops in-flight work and isolates the cache.
+- Accessibility: the top-bar button is 48 dp ("Discover" / "Open discovery"); section titles are headings and the first
+  takes focus on open; closing by back, scrim, swipe past a third of the drawer's width or TalkBack dismiss returns
+  focus to the top-bar button; every interactive control is at least 48 dp.
+
+Where it departs from iOS:
+
+- A hot tag opens [Search](#search) with it, as every tag on Android does, where iOS opens its tag feed.
+- The drawer is 256 dp wide (360 dp at 1.5 times the font size and above, leaving 56 dp of scrim), where iOS's is 228 pt;
+  at 1.5 times the font size and above, each suggestion's Follow button moves onto its own line so names wrap whole.
+- Where nothing can be written (such as the benchmark build, `composers = null`), Follow buttons and the Feedback
+  section are omitted rather than shown disabled.
+- Tapping Feedback or "Try vibes.pubky.app" closes the drawer and opens the feedback window or "Leave Pubky?"
+  dialog at once, avoiding stacked dialog z-order issues on rotation.
+
+Covered by `DiscoveryViewModelTest`, `FollowsTest`, `NexusEndpointsTest`, `NexusRepositoryCacheTest` and
+`SyntheticNexusTest` (JVM) and by `DiscoveryDrawerJourneyTest` (emulator).
 
 ### Saved feeds
 
@@ -1265,7 +1302,7 @@ Where it departs from iOS:
   fit beside it. The whole card of a user opens them, as in a profile's lists.
 - Each tab keeps its place when another is chosen; iOS starts it from the top.
 - iOS lets the request of a filter that was left finish, stores its answer and does not show it. Here it is ended, so nothing of it is stored.
-- The logo, the discovery button and the drawer's width are as on [Home](#filters).
+- The logo and the filter drawer's width are as on [Home](#filters); Hot has no discovery button, matching iOS.
 - The web leaves muted people out of the active users and the cards. iOS does not, and neither does this.
 
 Covered by `HotViewModelTest` and `SyntheticNexusTest` (JVM) and by `HotJourneyTest` (emulator).
@@ -1594,8 +1631,8 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   one the failed refresh. `pubky.synthetic.failPosts` and `pubky.synthetic.failReplies` do the same for the requests for
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
   does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
-  filter than the default, except Me. `pubky.synthetic.failHot` does it for Hot's tags and people, one request each, and `pubky.synthetic.failSearch` for a search, three requests
-  for a text. `pubky.synthetic.failNotifications` does it for the newest notifications, which are asked for as soon as the app shows. `pubky.synthetic.failSupport`
+  filter than the default, except Me. `pubky.synthetic.failHot` does it for Hot's tags and people, one request each, `pubky.synthetic.failSearch` for a search, three requests
+  for a text, and `pubky.synthetic.failSuggestions` for discovery and onboarding suggestions. `pubky.synthetic.failNotifications` does it for the newest notifications, which are asked for as soon as the app shows. `pubky.synthetic.failSupport`
   has the made-up support desk refuse the next messages. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
 - Hot (`SyntheticHot`): tags and people for each reach and timeframe, 45 tags among everybody, fewer the nearer the reach, and none among
   friends today. What is asked for all time takes five times as long, so that a choice made after it is answered first.
@@ -1610,7 +1647,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
 
 Where Android departs from iOS, and why:
 
-- No navigation bar logo or discovery button: the app's name, as a heading, stands in for the logo. The filters are
+- No navigation bar logo: the app's name, as a heading, stands in for the logo. The filters and discovery drawers are
   [above](#filters).
 - The card is one accessibility item that opens the post and
   whose text follows the drawing order; iOS's card is a button labelled "Post by …, time", then its parts. What TalkBack says for it has not been heard on a device.
@@ -1618,9 +1655,9 @@ Where Android departs from iOS, and why:
 - Additions iOS does not have: only the current load ends the refreshing state, and a holder stops once the cache has
   changed owner (both above). Counts and the attachment line use plural resources where iOS interpolates a number.
 
-Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
+Covered by JVM tests (`HomeTimelineViewModelTest`, `DiscoveryViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `HomeTitleJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `NewCollectionJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `CollectionTagJourneyTest`, `PaneTitleJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `HomeTitleJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `DiscoveryDrawerJourneyTest`, `SavedFeedsJourneyTest`, `SavedFeedWritesJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `OwnCollectionJourneyTest`, `NewCollectionJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `FeedbackJourneyTest`, `ReportJourneyTest`, `TagJourneyTest`, `CollectionTagJourneyTest`, `PaneTitleJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -3300,7 +3337,7 @@ that is more than spaces, then "Feedback Received". It is there where the viewer
 - **Nothing made up reaches the real desk.** Only the [real account](#real-account) gets a `SupportService` over the network (`RealAccount`). The synthetic feed and the
   scripted account have `ScriptedSupport`, which answers in the process and names a host that never resolves; any other graph has none, and then there is no button. No test sends to pubky.app.
 
-Differs from iOS: it covers the screen as the composer does, where iOS has a sheet; and iOS has a second way to it, a card in its discovery drawer, which Android does not have.
+Differs from iOS: it covers the screen as the composer does, where iOS has a sheet. Both apps open it from Settings and from Home's discovery drawer.
 
 Tests: `SupportServiceTest`, `SupportFormTest`, `SupportTest` and `ScriptedSupportTest` (JVM); `FeedbackJourneyTest` and `HelpAndLegalJourneyTest` (CI's emulator).
 

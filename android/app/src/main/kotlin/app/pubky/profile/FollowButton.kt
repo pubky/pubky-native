@@ -38,12 +38,13 @@ private class FollowState(val isFollowing: Boolean, val isEnabled: Boolean, val 
 
 /** Null for the viewer and where nothing can be written: there is no button then. */
 @Composable
-private fun followState(user: NexusUser): FollowState? {
-    val pubky = user.details.id
+private fun followState(pubky: String, nexus: Boolean): FollowState? {
     val follows = LocalFollows.current?.takeIf { it.canFollow(pubky) } ?: return null
-    val nexus = user.relationship.following
     return FollowState(follows.isFollowing(pubky, nexus), !follows.isPending(pubky)) { follows.toggle(pubky, nexus) }
 }
+
+@Composable
+private fun followState(user: NexusUser): FollowState? = followState(user.details.id, user.relationship.following)
 
 @Composable
 private fun label(isFollowing: Boolean) = stringResource(if (isFollowing) R.string.following else R.string.follow)
@@ -72,10 +73,22 @@ internal fun FollowPill(user: NexusUser, modifier: Modifier = Modifier) {
     )
 }
 
-/** iOS `FollowButton`, the circle of a person's card: 32 dp to look at and 48 dp to touch. */
+/** iOS `FollowButton`, the circle of a person's card or row: 32 dp to look at and 48 dp to touch. */
 @Composable
-internal fun FollowCircle(user: NexusUser, modifier: Modifier = Modifier, isLocked: Boolean = false) {
-    val state = followState(user) ?: return
+internal fun FollowCircle(user: NexusUser, modifier: Modifier = Modifier, isLocked: Boolean = false) =
+    FollowCircle(user.details.id, user.relationship.following, modifier, isLocked)
+
+/** [FollowCircle] when only [pubky] and whether Nexus reported [nexusFollowing] are known (discovery suggestions). */
+@Composable
+internal fun FollowCircle(
+    pubky: String,
+    nexusFollowing: Boolean,
+    modifier: Modifier = Modifier,
+    isLocked: Boolean = false,
+    /** Checked synchronously on press so a closing container can block writes without changing the button's look or semantics. */
+    canAct: () -> Boolean = { true },
+) {
+    val state = followState(pubky, nexusFollowing) ?: return
     val isEnabled = state.isEnabled && !isLocked
     val label = label(state.isFollowing)
     val hint = hint(state.isFollowing)
@@ -83,10 +96,12 @@ internal fun FollowCircle(user: NexusUser, modifier: Modifier = Modifier, isLock
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .testTag(TestTags.followButton(user.details.id))
+            .testTag(TestTags.followButton(pubky))
             .size(48.dp)
             .alpha(if (isEnabled) 1f else 0.5f)
-            .selectable(state.isFollowing, interactions, indication = null, enabled = isEnabled, role = Role.Button, onClick = state.toggle)
+            .selectable(state.isFollowing, interactions, indication = null, enabled = isEnabled, role = Role.Button) {
+                if (canAct()) state.toggle()
+            }
             .semantics {
                 contentDescription = label
                 onClick(label = hint, action = null)

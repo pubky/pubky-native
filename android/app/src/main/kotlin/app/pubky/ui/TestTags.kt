@@ -35,8 +35,9 @@ object TestTags {
     /** The app's name in Home's top bar, a button there, and in Hot's. */
     const val TOP_BAR_TITLE = "topBar.title"
 
-    // Home's filters: the button, the drawer, what dims the list beside it, a section's title and an option in it.
+    // Home's filters and discovery: the buttons, the drawers, what dims the list beside each, and their items.
     const val HOME_FILTERS_BUTTON = "home.filters"
+    const val HOME_DISCOVERY_BUTTON = "home.discovery"
     const val HOME_COMPOSE = "home.compose"
 
     // Home's tabs: the strip, the drawer's own tab, and a saved feed's by its id.
@@ -72,6 +73,21 @@ object TestTags {
     fun filterSection(section: String): String = "filter.$section"
 
     fun filterOption(section: String, rawValue: String): String = "filter.$section.$rawValue"
+
+    // Home's discovery drawer (iOS's identifiers where it has one).
+    const val DISCOVERY_DRAWER = "drawer.discovery"
+    const val DISCOVERY_SCRIM = "drawer.discovery.scrim"
+    const val DISCOVERY_LOADING = "discovery.loading"
+    const val DISCOVERY_ERROR = "discovery.error"
+    const val DISCOVERY_VIBES = "discovery.vibes"
+    const val DISCOVERY_FEEDBACK = "drawer.feedback"
+
+    /** By section ("whoToFollow", "hotTags", "experimental", "feedback"). */
+    fun discoverySection(section: String): String = "discovery.$section"
+
+    fun discoverySuggestion(pubky: String): String = "discovery.user.$pubky"
+
+    fun discoveryTag(label: String): String = "discovery.tag.$label"
 
     // Hot: the filters button, a tab by `HotSection.rawValue`, its lists, a featured tag by its place from 1 and one of its people.
     const val HOT_FILTERS_BUTTON = "hot.filters"

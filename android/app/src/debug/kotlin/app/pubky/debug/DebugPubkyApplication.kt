@@ -185,6 +185,7 @@ class DebugPubkyApplication : PubkyApplication() {
             if (extras.containsKey(EXTRA_FAIL_HOT)) script.hotToFail.set(extras.getInt(EXTRA_FAIL_HOT))
             if (extras.containsKey(EXTRA_FAIL_NOTIFICATIONS)) script.notificationsToFail.set(extras.getInt(EXTRA_FAIL_NOTIFICATIONS))
             if (extras.containsKey(EXTRA_FAIL_SEARCH)) script.searchesToFail.set(extras.getInt(EXTRA_FAIL_SEARCH))
+            if (extras.containsKey(EXTRA_FAIL_SUGGESTIONS)) script.suggestionsToFail.set(extras.getInt(EXTRA_FAIL_SUGGESTIONS))
             if (extras.containsKey(EXTRA_FAIL_SUPPORT)) scriptedWrites.support.toRefuse.set(extras.getInt(EXTRA_FAIL_SUPPORT))
             extras.getString(ScriptedWrites.EXTRA)?.let(::choose)
         }
@@ -244,6 +245,7 @@ class DebugPubkyApplication : PubkyApplication() {
         const val EXTRA_FAIL_PROFILES = "pubky.synthetic.failProfiles"
         const val EXTRA_FAIL_REPLIES = "pubky.synthetic.failReplies"
         const val EXTRA_FAIL_SEARCH = "pubky.synthetic.failSearch"
+        const val EXTRA_FAIL_SUGGESTIONS = "pubky.synthetic.failSuggestions"
         const val EXTRA_FAIL_SUPPORT = "pubky.synthetic.failSupport"
     }
 }

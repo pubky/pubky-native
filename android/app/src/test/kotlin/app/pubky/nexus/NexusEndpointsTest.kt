@@ -118,6 +118,8 @@ class NexusEndpointsTest {
     fun aListOfPeopleAndAProfilesTagsPageByOffset() {
         val first = endpoints.userStream(UserStreamSource.FOLLOWERS, "u", "v", limit = 10)
         assertEquals("https://nexus.pubky.app/v1/stream/users?source=followers&user_id=u&viewer_id=v&limit=10", first)
+        val recommended = endpoints.userStream(UserStreamSource.RECOMMENDED, "u", "v", limit = 3)
+        assertEquals("https://nexus.pubky.app/v1/stream/users?source=recommended&user_id=u&viewer_id=v&limit=3", recommended)
         val later = endpoints.userStream(UserStreamSource.FRIENDS, "u", null, limit = 10, skip = 20)
         assertEquals("https://nexus.pubky.app/v1/stream/users?source=friends&user_id=u&limit=10&skip=20", later)
         assertEquals("https://nexus.pubky.app/v1/user/u/tags?skip_tags=0&limit_tags=20&viewer_id=v", endpoints.userTags("u", "v", skip = 0, limit = 20))

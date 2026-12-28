@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -185,7 +186,13 @@ internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     val wraps = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
     Text(
         text = text,
-        style = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Light, fontSize = 24.sp, lineHeight = 32.sp),
+        style = TextStyle(
+            fontFamily = InterTight,
+            fontWeight = FontWeight.Light,
+            fontSize = 24.sp,
+            lineHeight = 32.sp,
+            hyphens = if (wraps) Hyphens.Auto else Hyphens.None,
+        ),
         color = PubkyColors.MutedForeground,
         maxLines = if (wraps) Int.MAX_VALUE else 1,
         overflow = TextOverflow.Ellipsis,

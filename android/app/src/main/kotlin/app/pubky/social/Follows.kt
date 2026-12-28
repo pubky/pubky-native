@@ -95,7 +95,7 @@ val LocalFollows = staticCompositionLocalOf<Follows?> { null }
 
 /** The cache keys of what depends on whether [viewer] follows [pubky] (iOS `FollowModel.invalidate`). */
 internal fun followKeys(pubky: String, viewer: String): List<String> =
-    listOf(Key.userView(pubky, viewer), Key.userView(viewer, viewer)) +
+    listOf(Key.userView(pubky, viewer), Key.userView(viewer, viewer), Key.discovery(viewer)) +
         listOf(FeedReach.FOLLOWING, FeedReach.FRIENDS, FeedReach.NETWORK).map { Key.timeline(FeedFilter(it), viewer) } +
         listOf(
             Key.users(UserStreamSource.FOLLOWING, viewer, viewer),

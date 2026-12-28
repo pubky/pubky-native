@@ -74,6 +74,8 @@ import app.pubky.bookmarks.LocalBookmarks
 import app.pubky.compose.COMPOSE_BUTTON
 import app.pubky.compose.ComposeButton
 import app.pubky.compose.LocalOwnPosts
+import app.pubky.discovery.DiscoveryDrawer
+import app.pubky.discovery.DiscoveryViewModel
 import app.pubky.feeds.FeedFormWindow
 import app.pubky.feeds.FeedTabsBar
 import app.pubky.feeds.SavedFeeds
@@ -102,9 +104,9 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /**
- * Home with a feed: the iPhone app's `HomeTimelineView` list, its filter drawer and the tabs of the viewer's saved feeds,
- * without the discovery drawer, which comes later. It opens on [reader]'s default stream. The holder is keyed by the viewer,
- * so another account never sees this one's holder or its saved filter and scroll position.
+ * Home with a feed: the iPhone app's `HomeTimelineView` list, its filter drawer, its discovery drawer and the tabs of the viewer's saved feeds.
+ * It opens on [reader]'s default stream. The holders are keyed by the viewer,
+ * so another account never sees this one's holders or its saved filter and scroll position.
  *
  * What survives what:
  * - Switching bottom-bar destinations and back, and rotation: the holder and its posts (the navigation entry keeps both),
@@ -131,7 +133,8 @@ fun HomeTimelineRoute(
     canEditFeeds: Boolean = false,
 ) {
     key(reader.viewer) {
-        HomeTimelineHost(homeTimelineHolder(reader, filter = filter), reader.viewer, openPost, openProfile, modifier, compose, savedFeeds, canEditFeeds)
+        val discovery: DiscoveryViewModel = viewModel(key = "discovery:${reader.viewer}", factory = DiscoveryViewModel.factory(reader))
+        HomeTimelineHost(homeTimelineHolder(reader, filter = filter), reader.viewer, openPost, openProfile, modifier, compose, savedFeeds, canEditFeeds, discovery)
     }
 }
 
@@ -155,6 +158,7 @@ internal fun HomeTimelineHost(
     compose: (() -> Unit)? = null,
     savedFeeds: SavedFeeds? = null,
     canEditFeeds: Boolean = false,
+    discovery: DiscoveryViewModel? = null,
 ) {
     val state by holder.state.collectAsStateWithLifecycle()
     val saved = savedFeeds?.state?.collectAsStateWithLifecycle()?.value ?: NO_FEEDS
@@ -164,11 +168,20 @@ internal fun HomeTimelineHost(
         saved.written?.let { savedFeeds?.hasShown(it) }
     }
     var showsFilters by rememberSaveable { mutableStateOf(false) }
+    var showsDiscovery by rememberSaveable { mutableStateOf(false) }
+    var returnDiscoveryFocus by remember { mutableStateOf(true) }
     val filtersButton = remember { FocusRequester() }
+    val discoveryButton = remember { FocusRequester() }
     // iOS's `scrollToTopRequest`. Kept for nobody: a tap while no post is shown is not made up for later.
     val toTop = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
     Column(modifier = modifier.fillMaxSize().testTag(TestTags.SCREEN_HOME).pane(stringResource(R.string.destination_home))) {
-        HomeTopBar(openFilters = { showsFilters = true }, filtersButton, scrollToTop = { toTop.tryEmit(Unit) })
+        HomeTopBar(
+            openFilters = { showsFilters = true },
+            filtersButton = filtersButton,
+            scrollToTop = { toTop.tryEmit(Unit) },
+            openDiscovery = discovery?.let { { returnDiscoveryFocus = true; showsDiscovery = true } },
+            discoveryButton = discoveryButton.takeIf { discovery != null },
+        )
         FeedTabsBar(state.drawerFilter.reach, saved.feeds, state.feedId, edit = savedFeeds?.takeIf { canEditFeeds }?.let { it::edit }, holder::select)
         Box(Modifier.fillMaxSize()) {
             TimelineList(
@@ -195,11 +208,24 @@ internal fun HomeTimelineHost(
         close = { showsFilters = false },
         onClosed = { filtersButton.requestFocus() },
     )
+    if (discovery != null) {
+        DiscoveryDrawer(
+            isOpen = showsDiscovery,
+            holder = discovery,
+            openProfile = openProfile,
+            openTag = LocalOpenTag.current,
+            close = { returnFocus ->
+                returnDiscoveryFocus = returnFocus
+                showsDiscovery = false
+            },
+            onClosed = { if (returnDiscoveryFocus) discoveryButton.requestFocus() },
+        )
+    }
 }
 
 /**
  * iOS's navbar: the filters button, then the app's name, which stands in for the logo and names the screen for TalkBack's
- * headings. The discovery button on the other side comes with its drawer. Hot has the same bar.
+ * headings, and on Home the discovery button on the opposite side. Hot has the same bar without the discovery button.
  *
  * With [scrollToTop] the name is a button, as the logo is on iOS's Home; Hot's logo is none.
  */
@@ -209,8 +235,11 @@ internal fun HomeTopBar(
     filtersButton: FocusRequester,
     buttonTag: String = TestTags.HOME_FILTERS_BUTTON,
     scrollToTop: (() -> Unit)? = null,
+    openDiscovery: (() -> Unit)? = null,
+    discoveryButton: FocusRequester? = null,
 ) {
-    val opens = stringResource(R.string.home_filters_open)
+    val opensFilters = stringResource(R.string.home_filters_open)
+    val opensDiscovery = stringResource(R.string.home_discover_open)
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.s1)) {
         IconButton(
             onClick = openFilters,
@@ -218,7 +247,7 @@ internal fun HomeTopBar(
                 .testTag(buttonTag)
                 .focusRequester(filtersButton)
                 // What activating it does; the action itself is the button's.
-                .semantics { onClick(label = opens, action = null) },
+                .semantics { onClick(label = opensFilters, action = null) },
         ) {
             Icon(painterResource(R.drawable.ic_sliders_horizontal), stringResource(R.string.home_filters), tint = PubkyColors.Foreground)
         }
@@ -226,15 +255,26 @@ internal fun HomeTopBar(
             text = stringResource(R.string.app_name),
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
             textAlign = TextAlign.Center,
-            // The button's width on the other side too, so the name is centred on the screen.
+            // Where there is no trailing button (Hot), its width balances the filters button so the name stays centred.
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 48.dp)
+                .then(if (openDiscovery == null) Modifier.padding(end = 48.dp) else Modifier)
                 .then(if (scrollToTop != null) Modifier.titleButton(scrollToTop) else Modifier)
                 .padding(vertical = Spacing.s3)
                 .testTag(TestTags.TOP_BAR_TITLE)
                 .semantics { heading() },
         )
+        if (openDiscovery != null) {
+            IconButton(
+                onClick = openDiscovery,
+                modifier = Modifier
+                    .testTag(TestTags.HOME_DISCOVERY_BUTTON)
+                    .then(if (discoveryButton != null) Modifier.focusRequester(discoveryButton) else Modifier)
+                    .semantics { onClick(label = opensDiscovery, action = null) },
+            ) {
+                Icon(painterResource(R.drawable.ic_lightbulb), stringResource(R.string.home_discover), tint = PubkyColors.Foreground)
+            }
+        }
     }
 }
 
