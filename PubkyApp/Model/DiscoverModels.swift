@@ -511,7 +511,8 @@ final class NotificationsModel {
             pagingError = nil
             let requested = generation
             let grew = await Task { await self.fetchPage(from: oldest, requested: requested) }.value
-            guard grew else { return }
+            // The page may have landed and a refresh replaced the list since, while its actors loaded: the view's tasks page the new one.
+            guard grew, requested == generation else { return }
         } while typeFilter != nil && visible.count == shown && !reachedEnd && !Task.isCancelled
     }
 

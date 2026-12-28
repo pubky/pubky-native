@@ -187,6 +187,7 @@ struct NotificationsPagingTests {
         await model.onAppear()
 
         http.holdNotificationPages = true
+        defer { http.release() }
         let old = Task { await model.loadMore() }
         try await http.waitUntilHeld()
         stream.withLock { $0 = refreshed }
@@ -211,6 +212,38 @@ struct NotificationsPagingTests {
         #expect(model.reachedEnd)
     }
 
+    /// The page has landed, with the first row the filter shows, and only its actors are still loading.
+    @Test(.timeLimit(.minutes(1))) func aFilteredLoadStopsWhenARefreshReplacesTheListWhileActorsLoad() async {
+        let answers = NotificationStream(total: 3 * perPage, type: { $0 == NexusPolicy.notificationsPerPage + 5 ? "follow" : "mention" }).responder()
+        let olderPagesFail = OSAllocatedUnfairLock(initialState: false)
+        let http = FakeHTTPClient { request in
+            if timestampParameter(request, "start") != nil, olderPagesFail.withLock({ $0 }) { return .failure }
+            return answers(request)
+        }
+        let model = makeModel(http)
+        model.typeFilter = "follow"
+        await model.onAppear()
+
+        http.hold { $0.url?.path.hasSuffix("/v1/stream/users/by_ids") == true }
+        let old = Task { await model.loadMore() }
+        await http.waitUntilHeld(1)
+        #expect(model.visible.count == 1)
+        await model.refresh()
+        #expect(model.visible.isEmpty, "as many as when the old load began")
+
+        olderPagesFail.withLock { $0 = true }
+        await model.loadMore()
+        #expect(model.pagingError == .network)
+        let requests = notificationRequests(http)
+
+        olderPagesFail.withLock { $0 = false }
+        http.releaseHeld()
+        await old.value
+        #expect(model.pagingError == .network, "the new list's own error stays")
+        #expect(notificationRequests(http) == requests, "the old load asks for nothing more")
+        #expect(model.items.count == perPage)
+    }
+
     @Test func aFailedRefreshLeavesTheListAndThePageUnderWay() async throws {
         let answers = NotificationStream(total: 3 * perPage).responder()
         let isDown = OSAllocatedUnfairLock(initialState: false)
@@ -219,6 +252,7 @@ struct NotificationsPagingTests {
         await model.onAppear()
 
         http.holdNotificationPages = true
+        defer { http.release() }
         let paging = Task { await model.loadMore() }
         try await http.waitUntilHeld()
         isDown.withLock { $0 = true }
@@ -372,6 +406,7 @@ struct NotificationsPagingTests {
         await model.onAppear()
 
         http.holdNotificationPages = true
+        defer { http.release() }
         let last = model.items[model.items.count - 1]
         let rowTask = Task { await model.loadMoreIfNeeded(currentItem: last) }
         try await http.waitUntilHeld()
@@ -474,18 +509,28 @@ private final class HoldingHTTPClient: HTTPClient, @unchecked Sendable {
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if holdNotificationPages, request.url?.path.hasSuffix("/notifications") == true, timestampParameter(request, "start") != nil {
-            await withCheckedContinuation { continuation in lock.withLock { continuations.append(continuation) } }
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                // Checked again under the lock that registers it: after a `release()` nothing would resume it.
+                let isHeld = lock.withLock { () -> Bool in
+                    if hold { continuations.append(continuation) }
+                    return hold
+                }
+                if !isHeld { continuation.resume() }
+            }
             if Task.isCancelled { throw URLError(.cancelled) }
         }
         return try await inner.data(for: request)
     }
+
+    /// The expected requests never reached the client.
+    struct NeverHeld: Error {}
 
     func waitUntilHeld(_ count: Int = 1) async throws {
         for _ in 0..<400 {
             if lock.withLock({ continuations.count >= count }) { return }
             try await Task.sleep(for: .milliseconds(5))
         }
-        Issue.record("the request never reached the client")
+        throw NeverHeld()
     }
 
     /// Lets the request held longest go on; later ones are still held.
