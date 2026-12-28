@@ -1040,8 +1040,9 @@ trailing edge in the same `SideDrawer` dialog window as [Filters](#filters).
 - Local-first cache (`NexusRepository.cachedDiscovery` / `fetchDiscovery`, `USER_TTL`): fresh cache renders with no
   request, stale cache renders while refreshing, a failed first load shows "Couldn't load suggestions." while leaving
   the rest of the drawer and Home usable, reopening retries, and no second request starts while one is already running.
-  One holder belongs to one viewer; rotation keeps the drawer open without extra requests, and an account change drops
-  in-flight work and isolates the cache.
+  One holder belongs to one viewer; rotation keeps the drawer open without extra requests while its cache is fresh
+  (after a failed load, or a follow that dropped the cache entry, recreating the drawer loads again), and an account
+  change drops in-flight work and isolates the cache.
 - Accessibility: the top-bar button is 48 dp ("Discover" / "Open discovery"); section titles are headings and the first
   takes focus on open; closing by back, scrim, swipe past a third of the drawer's width or TalkBack dismiss returns
   focus to the top-bar button; every interactive control is at least 48 dp.
@@ -1053,8 +1054,8 @@ Where it departs from iOS:
   at 1.5 times the font size and above, each suggestion's Follow button moves onto its own line so names wrap whole.
 - Where nothing can be written (such as the benchmark build, `composers = null`), Follow buttons and the Feedback
   section are omitted rather than shown disabled.
-- Tapping Feedback or "Try vibes.pubky.app" closes the drawer before opening the feedback window or "Leave Pubky?"
-  dialog, avoiding stacked dialog z-order issues on rotation.
+- Tapping Feedback or "Try vibes.pubky.app" closes the drawer and opens the feedback window or "Leave Pubky?"
+  dialog at once, avoiding stacked dialog z-order issues on rotation.
 
 Covered by `DiscoveryViewModelTest`, `FollowsTest`, `NexusEndpointsTest`, `NexusRepositoryCacheTest` and
 `SyntheticNexusTest` (JVM) and by `DiscoveryDrawerJourneyTest` (emulator).

@@ -3,6 +3,9 @@ package app.pubky.discovery
 import android.view.KeyEvent
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
@@ -52,6 +55,8 @@ import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
 import app.pubky.home.LoadPhase
 import app.pubky.home.assertShownWhole
+import app.pubky.navigation.ExternalLinks
+import app.pubky.navigation.LocalExternalLinks
 import app.pubky.navigation.PubkyApp
 import app.pubky.nexus.DiscoveryPage
 import app.pubky.nexus.LocalFirstRead
@@ -61,6 +66,7 @@ import app.pubky.social.LocalFollows
 import app.pubky.support.LocalSupport
 import app.pubky.support.SupportTags
 import app.pubky.ui.TestTags
+import app.pubky.ui.tapInPlace
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -185,8 +191,93 @@ class DiscoveryDrawerJourneyTest {
         openDrawer()
         compose.onNodeWithTag(TestTags.DISCOVERY_FEEDBACK).performScrollTo().performClick()
         waitFor { !exists(TestTags.DISCOVERY_DRAWER) && exists(SupportTags.FEEDBACK) }
-        compose.onNodeWithTag(SupportTags.FEEDBACK_CANCEL).performClick()
+        // Feedback focuses its text field, so the keyboard can shift Cancel as it slides in.
+        compose.tapInPlace(SupportTags.FEEDBACK_CANCEL)
         waitFor { !exists(SupportTags.FEEDBACK) && exists(TestTags.SCREEN_HOME) }
+    }
+
+    /** Once the drawer starts sliding shut (from an action or from scrim/back/swipe), further taps during the exit open nothing. */
+    @Test
+    fun secondTapDuringExitOpensNothingUntilReopened() {
+        val feed = checkNotNull(container.feed(context))
+        val support = checkNotNull(feed.composers?.support)
+        val holder = DiscoveryViewModel(feed.reader)
+        var isOpen by mutableStateOf(true)
+        val openedProfiles = mutableListOf<String>()
+        val openedTags = mutableListOf<String>()
+        var openedVibes = 0
+        val external = ExternalLinks(asks = { false }, ask = {}, browse = { openedVibes += 1 })
+        compose.setContent {
+            PubkyTheme {
+                CompositionLocalProvider(
+                    LocalExternalLinks provides external,
+                    LocalSupport provides support,
+                ) {
+                    DiscoveryDrawer(
+                        isOpen = isOpen,
+                        holder = holder,
+                        openProfile = { openedProfiles += it.pubky },
+                        openTag = { openedTags += it },
+                        close = { isOpen = false },
+                        onClosed = {},
+                    )
+                }
+            }
+        }
+        waitFor { exists(TestTags.discoverySuggestion(cy.id)) }
+        compose.waitForIdle()
+
+        try {
+            // Pause the clock so the 250 ms exit stays on screen after the first tap.
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithTag(TestTags.discoverySuggestion(cy.id)).performClick()
+            compose.mainClock.advanceTimeBy(64)
+            assertTrue("drawer is still sliding out", exists(TestTags.DISCOVERY_DRAWER))
+            // Double tap, another row, a tag, the link and Feedback while closing must all do nothing.
+            compose.onNodeWithTag(TestTags.discoverySuggestion(cy.id)).performClick()
+            compose.onNodeWithTag(TestTags.discoverySuggestion(dee.id)).performClick()
+            compose.onNodeWithTag(TestTags.discoveryTag(SyntheticHot.LABELS.first())).performClick()
+            compose.onNodeWithTag(TestTags.DISCOVERY_VIBES).performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag(TestTags.DISCOVERY_FEEDBACK).performSemanticsAction(SemanticsActions.OnClick)
+            assertEquals(listOf(cy.id), openedProfiles)
+            assertTrue(openedTags.isEmpty())
+            assertEquals(0, openedVibes)
+            assertEquals(null, support.feedback)
+
+            compose.mainClock.advanceTimeBy(500)
+            compose.mainClock.autoAdvance = true
+            waitFor { !exists(TestTags.DISCOVERY_DRAWER) }
+
+            // Closing by scrim also blocks taps during the exit.
+            compose.runOnUiThread { isOpen = true }
+            waitFor { exists(TestTags.discoverySuggestion(dee.id)) }
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithTag(TestTags.DISCOVERY_SCRIM).performTouchInput { click(Offset(8.dp.toPx(), centerY)) }
+            compose.mainClock.advanceTimeBy(64)
+            assertTrue("drawer is still sliding out", exists(TestTags.DISCOVERY_DRAWER))
+            compose.onNodeWithTag(TestTags.discoverySuggestion(dee.id)).performClick()
+            compose.onNodeWithTag(TestTags.discoveryTag(SyntheticHot.LABELS.first())).performClick()
+            compose.onNodeWithTag(TestTags.DISCOVERY_VIBES).performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag(TestTags.DISCOVERY_FEEDBACK).performSemanticsAction(SemanticsActions.OnClick)
+            assertEquals(listOf(cy.id), openedProfiles)
+            assertTrue(openedTags.isEmpty())
+            assertEquals(0, openedVibes)
+            assertEquals(null, support.feedback)
+
+            compose.mainClock.advanceTimeBy(500)
+            compose.mainClock.autoAdvance = true
+            waitFor { !exists(TestTags.DISCOVERY_DRAWER) }
+
+            // Reopening allows actions again.
+            compose.runOnUiThread { isOpen = true }
+            waitFor { exists(TestTags.discoverySuggestion(dee.id)) }
+            compose.waitForIdle()
+            compose.onNodeWithTag(TestTags.discoverySuggestion(dee.id)).performClick()
+            assertEquals(listOf(cy.id, dee.id), openedProfiles)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 
     @Test

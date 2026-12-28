@@ -71,6 +71,11 @@ import java.util.Locale
  * The iPhone app's discovery drawer (`DiscoveryDrawerView` in a trailing `SideDrawer`): Who to follow, Hot tags,
  * Experimental (`https://vibes.pubky.app/`) and Feedback. Reuses [SideDrawer], [Avatar], [FollowCircle], [TagButton]
  * and [LocalSupport].
+ *
+ * Opening (or recreating open on rotation) calls [DiscoveryViewModel.load]: a fresh cache answers with no request,
+ * while a stale cache, a prior failure, or an entry dropped by a follow loads again. Tapping an item closes the drawer
+ * and opens its destination at once; once the drawer is closing (by an action, back, scrim, swipe or dismiss), further
+ * taps on its people, tags, link or Feedback card do nothing until it is opened again.
  */
 @Composable
 internal fun DiscoveryDrawer(
@@ -85,16 +90,21 @@ internal fun DiscoveryDrawer(
         if (isOpen) holder.load()
     }
     val state by holder.state.collectAsStateWithLifecycle()
+    val gate = remember { OpeningGate(isOpen) }
+    gate.sync(isOpen)
     SideDrawer(
         isOpen = isOpen,
         edge = DrawerEdge.END,
         title = stringResource(R.string.home_discover),
         drawerTag = TestTags.DISCOVERY_DRAWER,
         scrimTag = TestTags.DISCOVERY_SCRIM,
-        close = { close(true) },
+        close = {
+            gate.close()
+            close(true)
+        },
         onClosed = onClosed,
     ) {
-        DiscoverySections(state, openProfile, openTag, close = { close(false) })
+        DiscoverySections(state, gate, openProfile, openTag, close = { close(false) })
     }
 }
 
@@ -106,20 +116,54 @@ internal fun DiscoveryDrawerContent(
     openProfile: (PostLink.Profile) -> Unit,
     openTag: ((String) -> Unit)?,
     close: () -> Unit,
-) = SideDrawerContent(
-    shown = shown,
-    edge = DrawerEdge.END,
-    title = stringResource(R.string.home_discover),
-    drawerTag = TestTags.DISCOVERY_DRAWER,
-    scrimTag = TestTags.DISCOVERY_SCRIM,
-    close = close,
 ) {
-    DiscoverySections(state, openProfile, openTag, close)
+    val gate = remember { OpeningGate(shown.targetState) }
+    gate.sync(shown.targetState)
+    SideDrawerContent(
+        shown = shown,
+        edge = DrawerEdge.END,
+        title = stringResource(R.string.home_discover),
+        drawerTag = TestTags.DISCOVERY_DRAWER,
+        scrimTag = TestTags.DISCOVERY_SCRIM,
+        close = {
+            gate.close()
+            close()
+        },
+    ) {
+        DiscoverySections(state, gate, openProfile, openTag, close)
+    }
+}
+
+/**
+ * Ensures at most one action wins per opening of the drawer: once an action or dismissal starts closing the drawer,
+ * further taps during its 250 ms exit slide do nothing until the drawer transitions back to open.
+ */
+private class OpeningGate(initialOpen: Boolean) {
+    private var lastOpen = initialOpen
+    private var accepts = initialOpen
+
+    fun sync(isOpen: Boolean) {
+        if (isOpen != lastOpen) {
+            lastOpen = isOpen
+            accepts = isOpen
+        }
+    }
+
+    fun take(): Boolean {
+        if (!accepts) return false
+        accepts = false
+        return true
+    }
+
+    fun close() {
+        accepts = false
+    }
 }
 
 @Composable
 private fun DiscoverySections(
     state: DiscoveryState,
+    gate: OpeningGate,
     openProfile: (PostLink.Profile) -> Unit,
     openTag: ((String) -> Unit)?,
     close: () -> Unit,
@@ -129,6 +173,11 @@ private fun DiscoverySections(
     val large = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
     val external = LocalExternalLinks.current
     val support = LocalSupport.current
+    fun act(action: () -> Unit) {
+        if (!gate.take()) return
+        close()
+        action()
+    }
 
     // 1. Who to follow
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s2), modifier = Modifier.padding(horizontal = SIDE)) {
@@ -155,8 +204,7 @@ private fun DiscoverySections(
             LoadPhase.Loaded -> {
                 for (user in state.page?.suggestions.orEmpty()) {
                     DiscoveryUserRow(user, large) {
-                        close()
-                        openProfile(PostLink.Profile(user.id))
+                        act { openProfile(PostLink.Profile(user.id)) }
                     }
                 }
             }
@@ -176,8 +224,7 @@ private fun DiscoverySections(
                     testTag = TestTags.discoveryTag(tag.label),
                     open = openTag?.let { open ->
                         {
-                            close()
-                            open(tag.label)
+                            act { open(tag.label) }
                         }
                     },
                 )
@@ -199,8 +246,7 @@ private fun DiscoverySections(
         PubkyButton(
             text = stringResource(R.string.discovery_vibes_button),
             onClick = {
-                close()
-                external.open(VIBES_URL)
+                act { external.open(VIBES_URL) }
             },
             variant = PubkyButtonVariant.Outline,
             size = PubkyButtonSize.Small,
@@ -226,8 +272,7 @@ private fun DiscoverySections(
                     .dashedBorder(PubkyColors.Input)
                     .clip(FeedbackCardShape)
                     .clickable(role = Role.Button) {
-                        close()
-                        support.openFeedback()
+                        act { support.openFeedback() }
                     }
                     .padding(Spacing.s6),
             ) {
