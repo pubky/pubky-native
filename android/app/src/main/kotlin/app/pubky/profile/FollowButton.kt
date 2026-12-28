@@ -80,7 +80,14 @@ internal fun FollowCircle(user: NexusUser, modifier: Modifier = Modifier, isLock
 
 /** [FollowCircle] when only [pubky] and whether Nexus reported [nexusFollowing] are known (discovery suggestions). */
 @Composable
-internal fun FollowCircle(pubky: String, nexusFollowing: Boolean, modifier: Modifier = Modifier, isLocked: Boolean = false) {
+internal fun FollowCircle(
+    pubky: String,
+    nexusFollowing: Boolean,
+    modifier: Modifier = Modifier,
+    isLocked: Boolean = false,
+    /** Checked synchronously on press so a closing container can block writes without changing the button's look or semantics. */
+    canAct: () -> Boolean = { true },
+) {
     val state = followState(pubky, nexusFollowing) ?: return
     val isEnabled = state.isEnabled && !isLocked
     val label = label(state.isFollowing)
@@ -92,7 +99,9 @@ internal fun FollowCircle(pubky: String, nexusFollowing: Boolean, modifier: Modi
             .testTag(TestTags.followButton(pubky))
             .size(48.dp)
             .alpha(if (isEnabled) 1f else 0.5f)
-            .selectable(state.isFollowing, interactions, indication = null, enabled = isEnabled, role = Role.Button, onClick = state.toggle)
+            .selectable(state.isFollowing, interactions, indication = null, enabled = isEnabled, role = Role.Button) {
+                if (canAct()) state.toggle()
+            }
             .semantics {
                 contentDescription = label
                 onClick(label = hint, action = null)

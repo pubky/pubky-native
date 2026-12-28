@@ -55,6 +55,7 @@ import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
 import app.pubky.home.LoadPhase
 import app.pubky.home.assertShownWhole
+import app.pubky.moderation.LocalProtections
 import app.pubky.navigation.ExternalLinks
 import app.pubky.navigation.LocalExternalLinks
 import app.pubky.navigation.PubkyApp
@@ -62,6 +63,7 @@ import app.pubky.nexus.DiscoveryPage
 import app.pubky.nexus.LocalFirstRead
 import app.pubky.nexus.NexusHotTag
 import app.pubky.nexus.NexusUserDetails
+import app.pubky.pictures.LocalPictures
 import app.pubky.social.LocalFollows
 import app.pubky.support.LocalSupport
 import app.pubky.support.SupportTags
@@ -196,13 +198,20 @@ class DiscoveryDrawerJourneyTest {
         waitFor { !exists(SupportTags.FEEDBACK) && exists(TestTags.SCREEN_HOME) }
     }
 
-    /** Once the drawer starts sliding shut (from an action or from scrim/back/swipe), further taps during the exit open nothing. */
+    /**
+     * Once the drawer starts sliding shut (from an action or from scrim/back/swipe), nothing in it acts during the exit
+     * (navigation, Follow, blurred-avatar reveal, or a second close flipping returnFocus) until reopened; two follows in
+     * a row in an open drawer both work without closing it.
+     */
     @Test
     fun secondTapDuringExitOpensNothingUntilReopened() {
         val feed = checkNotNull(container.feed(context))
-        val support = checkNotNull(feed.composers?.support)
+        val composers = checkNotNull(feed.composers)
+        val follows = composers.follows
+        val support = checkNotNull(composers.support)
         val holder = DiscoveryViewModel(feed.reader)
         var isOpen by mutableStateOf(true)
+        val closeCalls = mutableListOf<Boolean>()
         val openedProfiles = mutableListOf<String>()
         val openedTags = mutableListOf<String>()
         var openedVibes = 0
@@ -210,6 +219,9 @@ class DiscoveryDrawerJourneyTest {
         compose.setContent {
             PubkyTheme {
                 CompositionLocalProvider(
+                    LocalPictures provides feed.pictures,
+                    LocalProtections provides feed.protections,
+                    LocalFollows provides follows,
                     LocalExternalLinks provides external,
                     LocalSupport provides support,
                 ) {
@@ -218,14 +230,26 @@ class DiscoveryDrawerJourneyTest {
                         holder = holder,
                         openProfile = { openedProfiles += it.pubky },
                         openTag = { openedTags += it },
-                        close = { isOpen = false },
+                        close = { returnFocus ->
+                            closeCalls += returnFocus
+                            isOpen = false
+                        },
                         onClosed = {},
                     )
                 }
             }
         }
-        waitFor { exists(TestTags.discoverySuggestion(cy.id)) }
+        val blurredGil = hasTestTag(TestTags.AVATAR_BLURRED) and hasAnyAncestor(hasTestTag(TestTags.discoverySuggestion(gil.id)))
+        waitFor { exists(TestTags.discoverySuggestion(cy.id)) && compose.onAllNodes(blurredGil, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
+
+        // Two follows in a row in the open drawer both write and leave the drawer open.
+        compose.onNodeWithTag(TestTags.followButton(cy.id)).performClick()
+        waitFor { isFollowing(cy.id) && isEnabled(cy.id) && writes.sent.size == 1 }
+        compose.onNodeWithTag(TestTags.followButton(dee.id)).performClick()
+        waitFor { isFollowing(dee.id) && isEnabled(dee.id) && writes.sent.size == 2 }
+        assertTrue("following leaves the drawer open", exists(TestTags.DISCOVERY_DRAWER))
+        assertTrue(closeCalls.isEmpty())
 
         try {
             // Pause the clock so the 250 ms exit stays on screen after the first tap.
@@ -233,22 +257,30 @@ class DiscoveryDrawerJourneyTest {
             compose.onNodeWithTag(TestTags.discoverySuggestion(cy.id)).performClick()
             compose.mainClock.advanceTimeBy(64)
             assertTrue("drawer is still sliding out", exists(TestTags.DISCOVERY_DRAWER))
-            // Double tap, another row, a tag, the link and Feedback while closing must all do nothing.
+            // Double tap, another row, a tag, the link, Feedback, Follow, blurred-avatar reveal and scrim while closing must all do nothing.
             compose.onNodeWithTag(TestTags.discoverySuggestion(cy.id)).performClick()
             compose.onNodeWithTag(TestTags.discoverySuggestion(dee.id)).performClick()
             compose.onNodeWithTag(TestTags.discoveryTag(SyntheticHot.LABELS.first())).performClick()
             compose.onNodeWithTag(TestTags.DISCOVERY_VIBES).performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithTag(TestTags.DISCOVERY_FEEDBACK).performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag(TestTags.followButton(gil.id)).performClick()
+            compose.onNodeWithTag(TestTags.followButton(gil.id)).performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNode(blurredGil, useUnmergedTree = true).performClick()
+            compose.onNodeWithTag(TestTags.DISCOVERY_SCRIM).performTouchInput { click(Offset(8.dp.toPx(), centerY)) }
             assertEquals(listOf(cy.id), openedProfiles)
             assertTrue(openedTags.isEmpty())
             assertEquals(0, openedVibes)
             assertEquals(null, support.feedback)
+            assertFalse(follows.isFollowing(gil.id, nexus = false))
+            assertEquals(2, writes.sent.size)
+            assertTrue("blurred avatar stays blurred during exit", feed.protections.isAvatarBlurred(gil.id))
+            assertEquals("scrim tap during exit does not flip returnFocus", listOf(false), closeCalls)
 
             compose.mainClock.advanceTimeBy(500)
             compose.mainClock.autoAdvance = true
             waitFor { !exists(TestTags.DISCOVERY_DRAWER) }
 
-            // Closing by scrim also blocks taps during the exit.
+            // Closing by scrim also blocks taps, Follow and avatar reveal during the exit.
             compose.runOnUiThread { isOpen = true }
             waitFor { exists(TestTags.discoverySuggestion(dee.id)) }
             compose.waitForIdle()
@@ -260,19 +292,29 @@ class DiscoveryDrawerJourneyTest {
             compose.onNodeWithTag(TestTags.discoveryTag(SyntheticHot.LABELS.first())).performClick()
             compose.onNodeWithTag(TestTags.DISCOVERY_VIBES).performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithTag(TestTags.DISCOVERY_FEEDBACK).performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag(TestTags.followButton(gil.id)).performClick()
+            compose.onNode(blurredGil, useUnmergedTree = true).performClick()
             assertEquals(listOf(cy.id), openedProfiles)
             assertTrue(openedTags.isEmpty())
             assertEquals(0, openedVibes)
             assertEquals(null, support.feedback)
+            assertFalse(follows.isFollowing(gil.id, nexus = false))
+            assertEquals(2, writes.sent.size)
+            assertTrue("blurred avatar stays blurred during scrim exit", feed.protections.isAvatarBlurred(gil.id))
+            assertEquals(listOf(false, true), closeCalls)
 
             compose.mainClock.advanceTimeBy(500)
             compose.mainClock.autoAdvance = true
             waitFor { !exists(TestTags.DISCOVERY_DRAWER) }
 
-            // Reopening allows actions again.
+            // Reopening allows Follow, blurred-avatar reveal and actions again.
             compose.runOnUiThread { isOpen = true }
-            waitFor { exists(TestTags.discoverySuggestion(dee.id)) }
+            waitFor { exists(TestTags.discoverySuggestion(gil.id)) }
             compose.waitForIdle()
+            compose.onNodeWithTag(TestTags.followButton(gil.id)).performClick()
+            waitFor { isFollowing(gil.id) && isEnabled(gil.id) && writes.sent.size == 3 }
+            compose.onNode(blurredGil, useUnmergedTree = true).performClick()
+            waitFor { !feed.protections.isAvatarBlurred(gil.id) }
             compose.onNodeWithTag(TestTags.discoverySuggestion(dee.id)).performClick()
             assertEquals(listOf(cy.id, dee.id), openedProfiles)
         } finally {

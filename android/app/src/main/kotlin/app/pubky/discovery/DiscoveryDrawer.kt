@@ -74,8 +74,8 @@ import java.util.Locale
  *
  * Opening (or recreating open on rotation) calls [DiscoveryViewModel.load]: a fresh cache answers with no request,
  * while a stale cache, a prior failure, or an entry dropped by a follow loads again. Tapping an item closes the drawer
- * and opens its destination at once; once the drawer is closing (by an action, back, scrim, swipe or dismiss), further
- * taps on its people, tags, link or Feedback card do nothing until it is opened again.
+ * and opens its destination at once; once the drawer is closing (by an action, back, scrim, swipe or dismiss), nothing
+ * in it acts until it is opened again.
  */
 @Composable
 internal fun DiscoveryDrawer(
@@ -98,10 +98,7 @@ internal fun DiscoveryDrawer(
         title = stringResource(R.string.home_discover),
         drawerTag = TestTags.DISCOVERY_DRAWER,
         scrimTag = TestTags.DISCOVERY_SCRIM,
-        close = {
-            gate.close()
-            close(true)
-        },
+        close = { if (gate.take()) close(true) },
         onClosed = onClosed,
     ) {
         DiscoverySections(state, gate, openProfile, openTag, close = { close(false) })
@@ -125,38 +122,33 @@ internal fun DiscoveryDrawerContent(
         title = stringResource(R.string.home_discover),
         drawerTag = TestTags.DISCOVERY_DRAWER,
         scrimTag = TestTags.DISCOVERY_SCRIM,
-        close = {
-            gate.close()
-            close()
-        },
+        close = { if (gate.take()) close() },
     ) {
         DiscoverySections(state, gate, openProfile, openTag, close)
     }
 }
 
 /**
- * Ensures at most one action wins per opening of the drawer: once an action or dismissal starts closing the drawer,
- * further taps during its 250 ms exit slide do nothing until the drawer transitions back to open.
+ * Ensures at most one closing action or dismissal wins per opening of the drawer, and that nothing inside the drawer
+ * acts during its 250 ms exit slide: [isOpen] stays true while open (for Follow and blurred-avatar reveal, which do not
+ * close the drawer), while [take] closes the gate synchronously until the drawer transitions back to open.
  */
 private class OpeningGate(initialOpen: Boolean) {
     private var lastOpen = initialOpen
-    private var accepts = initialOpen
+    var isOpen = initialOpen
+        private set
 
     fun sync(isOpen: Boolean) {
         if (isOpen != lastOpen) {
             lastOpen = isOpen
-            accepts = isOpen
+            this.isOpen = isOpen
         }
     }
 
     fun take(): Boolean {
-        if (!accepts) return false
-        accepts = false
+        if (!isOpen) return false
+        isOpen = false
         return true
-    }
-
-    fun close() {
-        accepts = false
     }
 }
 
@@ -203,7 +195,7 @@ private fun DiscoverySections(
             )
             LoadPhase.Loaded -> {
                 for (user in state.page?.suggestions.orEmpty()) {
-                    DiscoveryUserRow(user, large) {
+                    DiscoveryUserRow(user, large, isOpen = { gate.isOpen }) {
                         act { openProfile(PostLink.Profile(user.id)) }
                     }
                 }
@@ -299,11 +291,11 @@ private fun DiscoverySections(
  * button steps onto its own line so the name keeps its width and wraps whole.
  */
 @Composable
-private fun DiscoveryUserRow(user: NexusUserDetails, large: Boolean, openProfile: () -> Unit) {
+private fun DiscoveryUserRow(user: NexusUserDetails, large: Boolean, isOpen: () -> Boolean, openProfile: () -> Unit) {
     if (large) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.s1), modifier = Modifier.fillMaxWidth()) {
-            PersonRowButton(user, large = true, openProfile = openProfile, modifier = Modifier.fillMaxWidth())
-            FollowCircle(pubky = user.id, nexusFollowing = false)
+            PersonRowButton(user, large = true, isOpen = isOpen, openProfile = openProfile, modifier = Modifier.fillMaxWidth())
+            FollowCircle(pubky = user.id, nexusFollowing = false, canAct = isOpen)
         }
     } else {
         Row(
@@ -311,14 +303,14 @@ private fun DiscoveryUserRow(user: NexusUserDetails, large: Boolean, openProfile
             horizontalArrangement = Arrangement.spacedBy(Spacing.s2),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            PersonRowButton(user, large = false, openProfile = openProfile, modifier = Modifier.weight(1f))
-            FollowCircle(pubky = user.id, nexusFollowing = false)
+            PersonRowButton(user, large = false, isOpen = isOpen, openProfile = openProfile, modifier = Modifier.weight(1f))
+            FollowCircle(pubky = user.id, nexusFollowing = false, canAct = isOpen)
         }
     }
 }
 
 @Composable
-private fun PersonRowButton(user: NexusUserDetails, large: Boolean, openProfile: () -> Unit, modifier: Modifier) {
+private fun PersonRowButton(user: NexusUserDetails, large: Boolean, isOpen: () -> Boolean, openProfile: () -> Unit, modifier: Modifier) {
     val name = shownName(user)
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -330,7 +322,7 @@ private fun PersonRowButton(user: NexusUserDetails, large: Boolean, openProfile:
             .clip(FeedbackCardShape)
             .clickable(onClickLabel = stringResource(R.string.post_a11y_open_profile, name), role = Role.Button, onClick = openProfile),
     ) {
-        Avatar(name = user.name.trim().ifEmpty { null }, size = 32.dp, user = user)
+        Avatar(name = user.name.trim().ifEmpty { null }, size = 32.dp, user = user, canReveal = isOpen)
         Column(Modifier.weight(1f)) {
             Text(
                 text = name,

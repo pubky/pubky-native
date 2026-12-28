@@ -57,6 +57,8 @@ fun Avatar(
     canBlur: Boolean = CAN_BLUR,
     /** A picture on the device that is drawn in place of [user]'s: one the viewer just cropped. */
     file: File? = null,
+    /** Checked synchronously on tap before revealing a blurred picture. */
+    canReveal: () -> Boolean = { true },
 ) {
     val protections = LocalProtections.current
     // The viewer's own, everywhere: their name and picture as they last saved them.
@@ -104,7 +106,9 @@ fun Avatar(
         if (covered) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize().testTag(TestTags.AVATAR_BLURRED).clickable { protections.reveal(user.id) },
+                modifier = Modifier.fillMaxSize().testTag(TestTags.AVATAR_BLURRED).clickable {
+                    if (canReveal()) protections.reveal(user.id)
+                },
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_eye_off),
