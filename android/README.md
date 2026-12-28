@@ -2521,6 +2521,8 @@ people suggested or the toolbar with "Add image", `@`, "Add article" in a new po
 - **Suggested people**: four rows at a time and never more than half of the room above the keyboard. A flagged person's picture is blurred there
   as everywhere.
 - `@` and a person chosen go back to the text from the tag field, as on iOS.
+- **The keyboard comes with the text**, in Feedback's window too (`Modifier.keyboardOnOpening`). A dialog has to tell the system so before it has the window focus, or the
+  system hides the keyboard at the moment Compose shows it, and in a fast build it often won. `KeyboardOnOpeningTest` checks what the window tells, not the keyboard.
 - What a tag cannot hold is never part of it, and leaves the field once the keyboard no longer composes it. Done adds the tag and goes back
   to the text; with the field empty it only goes back.
 

@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -56,6 +55,7 @@ import app.pubky.posttext.WebUrl
 import app.pubky.profile.dashedBorder
 import app.pubky.ui.Announcement
 import app.pubky.ui.Avatar
+import app.pubky.ui.keyboardOnOpening
 import app.pubky.ui.theme.CaptionStyle
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
@@ -153,7 +153,7 @@ private fun Title(@StringRes title: Int) = Text(
 
 /**
  * The dashed frame of both forms: the viewer, [counter] when there is one, the field, and [below] it; then why the last try failed.
- * In large text the counter has a line of its own, as it would leave none of the name.
+ * In large text the counter has a line of its own, as it would leave none of the name. With [focus] the field has it as the window opens.
  */
 @Composable
 internal fun MessageFrame(
@@ -164,7 +164,7 @@ internal fun MessageFrame(
     failure: String?,
     failureTag: String,
     fieldTag: String,
-    focus: FocusRequester = remember { FocusRequester() },
+    focus: FocusRequester? = null,
     below: @Composable ColumnScope.() -> Unit = {},
 ) {
     // Every change of the text and of what is being composed, once it is in place.
@@ -188,12 +188,13 @@ internal fun MessageFrame(
             if (!isLarge) counter?.invoke()
         }
         if (isLarge) counter?.invoke()
+        val opening = if (focus == null || form.isSubmitting) Modifier else Modifier.keyboardOnOpening()
         ComposerField(
             form.text.field,
             form.text.inputTransformation,
             stringResource(placeholder),
             isEditable = !form.isSubmitting,
-            modifier = Modifier.focusRequester(focus).testTag(fieldTag),
+            modifier = (if (focus == null) opening else opening.focusRequester(focus)).testTag(fieldTag),
             lines = lines,
         )
         below()
