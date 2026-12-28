@@ -455,6 +455,18 @@
    ]
   },
   {
+   "title": "epitaph",
+   "licences": [
+    "MIT"
+   ],
+   "texts": [
+    "generated/epitaph-MIT.txt"
+   ],
+   "modules": [
+    "com.abovevacant:epitaph:0.2.0"
+   ]
+  },
+  {
    "title": "Guava",
    "licences": [
     "Apache-2.0"
@@ -992,6 +1004,20 @@
    ],
    "modules": [
     "rustls:rustls-platform-verifier:0.1.1"
+   ]
+  },
+  {
+   "title": "Sentry",
+   "licences": [
+    "MIT"
+   ],
+   "texts": [
+    "generated/sentry-SENTRY_THIRD_PARTY_NOTICES.md.txt",
+    "generated/sentry-MIT.txt"
+   ],
+   "modules": [
+    "io.sentry:sentry-android-core:8.69.1",
+    "io.sentry:sentry:8.69.1"
    ]
   }
  ]

@@ -57,6 +57,9 @@ lifecycle = "2.11.0"
 # Which phone numbers a code may be sent to (app.pubky.signup): Google's libphonenumber, whose rules web and iOS go by too. No
 # dependencies of its own. The newest release.
 libphonenumber = "9.0.46"
+# Crash reporting in release builds carrying a DSN (app.pubky.observability): sentry-android-core only (no NDK, replay,
+# OkHttp, Compose or Gradle plugin). 8.69.1 is the newest stable release (9.0.0-alpha.2 is a pre-release).
+sentry = "8.69.1"
 # :macrobenchmark only, never in the app: Macrobenchmark starts and measures the installed app, UI Automator drives it. Newest stable releases.
 benchmark = "1.5.0"
 uiautomator = "2.4.1"
@@ -90,6 +93,7 @@ androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-ru
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinxCoroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 libphonenumber = { module = "com.googlecode.libphonenumber:libphonenumber", version.ref = "libphonenumber" }
+sentry-android-core = { module = "io.sentry:sentry-android-core", version.ref = "sentry" }
 rustls-platform-verifier = { module = "rustls:rustls-platform-verifier", version.ref = "rustlsPlatformVerifier" }
 
 [plugins]

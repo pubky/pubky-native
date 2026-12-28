@@ -94,6 +94,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   one in, or an article with a cover. The [real account](#real-account) writes to its own homeserver; over the debug build's synthetic feed
   the homeserver is in the app's own process (see
   [Writing posts](#writing-posts)). Beside it, what the viewer just published, edited or deleted until Nexus knows it, and one draft per account.
+- Release-only crash reporting through Sentry (`app.pubky.observability`, see [Crash reporting](#crash-reporting)), off by default until a release build is given a DSN, with the iPhone app's privacy scrubbing plus invite-code and file-path redaction.
 - A run of that account code against a homeserver that exists only for the run, with a stand-in for the wallet (see
   [The account against a testnet](#the-account-against-a-testnet)).
 
@@ -113,6 +114,7 @@ Not yet: signing and a launcher icon.
 | `app/src/main/kotlin/app/pubky/moderation/` | What is blurred and hidden: the moderation rules, whom they flagged, and the viewer's policy. |
 | `app/src/main/kotlin/app/pubky/nexus/` | The Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
 | `app/src/main/kotlin/app/pubky/notifications/` | The viewer's notifications and the read mark they share with web and the iPhone. |
+| `app/src/main/kotlin/app/pubky/observability/` | Release-only crash reporting (`CrashReporting`, `SentryCrashReporter`) and diagnostic scrubbing (`TelemetryScrubber`). |
 | `app/src/main/kotlin/app/pubky/pictures/` | Pictures: where they may come from, the client that fetches them, and their loading and caches over Coil. |
 | `app/src/main/kotlin/app/pubky/posttext/` | Post text as data: the parser, its links and its cache. Plain Kotlin, no Android class. |
 | `app/src/main/kotlin/app/pubky/support/` | The forms to Pubky's support desk and the service that sends them. |
@@ -840,6 +842,7 @@ given.
 | Media3 (`media3-exoplayer`, `media3-datasource-okhttp`) | 1.11.2 | Google Maven (`androidx.media3`), the newest stable (1.12.0-rc02 is a release candidate), looked up on 23 December 2026. Plays videos and audio, over the OkHttp above; its UI and session modules are not used. It adds Guava 33.3.1, and 1.0 MB to the benchmark APK (0.5 MB compressed). |
 | Macrobenchmark (`benchmark-macro-junit4`), UI Automator (`:macrobenchmark` only, never in the app) | 1.5.0; 2.4.1 | Google Maven (`androidx.benchmark`, `androidx.test.uiautomator`), the newest stable of each, looked up on 22 December 2026. |
 | libphonenumber | 9.0.46 | Maven Central (`com.googlecode.libphonenumber:libphonenumber`), the newest release, looked up on 23 December 2026. Google's own phone number rules, for [signing up](#signing-up); no dependencies. Its data for short numbers and for finding numbers in text is left out of the APK. It adds about 115 KB to the minified APK: 87 KB of number formats and 27 KB of code once a screen calls it. |
+| Sentry (`sentry-android-core`) | 8.69.1 (with `io.sentry:sentry` 8.69.1 and `com.abovevacant:epitaph` 0.2.0) | Maven Central (`io.sentry:sentry-android-core`), the newest stable (`9.0.0-alpha.2` is a pre-release), looked up on 28 December 2026. Release-only [crash reporting](#crash-reporting); no NDK, replay, OkHttp, Compose or Gradle plugin. Adds about 640 KiB to the release APK and zero manifest entries (`SentryInitProvider` and `SentryPerformanceProvider` are removed). |
 | MockWebServer (tests only) | 5.5.1 (`mockwebserver3`) | Maven Central; OkHttp's own test server, at OkHttp's version. |
 
 ## Dependency verification
@@ -3354,6 +3357,19 @@ was lost and which the homeserver carries out late. Nexus keeps a deleted post t
 
 Tests: `AccountDeletionServiceTest` (addresses, order, attempts, progress, a login that ends), `AccountDeletionTest` (the sheet's states), `AccountDeletionGraphTest` (over the account's own engine, preferences and profile: the sign-out, a retry, writes that race it, another account), `ProfileWriteServiceTest`, `CollectionCurationTest` (a cover on its way),
 `DeleteAccountJourneyTest` (CI's emulator) and `deleteAccount` in [the testnet run](#the-account-against-a-testnet).
+
+## Crash reporting
+
+Release-only crash reporting through Sentry (`app.pubky.observability`, `io.sentry:sentry-android-core` 8.69.1), off until a release build is given a DSN. No Sentry Gradle plugin is applied and nothing uploads R8 mappings, native symbols or sources.
+
+- **How a build gets its key**: pass `-Ppubky.sentryDsn=<dsn>` to Gradle or set the `SENTRY_DSN` environment variable (the Gradle property wins when both are set). Both default to empty, so an ordinary build carries no DSN and starts nothing. Only the `release` build type reads the input (`BuildConfig.CRASH_REPORTING_ENABLED = true`, `BuildConfig.SENTRY_DSN`); `debug` and the test-only builds derived from `release` (`minified`, `benchmark`, `shrunk`) always compile with `CRASH_REPORTING_ENABLED = false` and `SENTRY_DSN = ""`, even if a DSN is set on the command line or in the environment, and `DebugPubkyApplication` / `BenchmarkPubkyApplication` override `startCrashReporting()` to a no-op.
+- **Startup without a DSN**: both `SentryInitProvider` and `SentryPerformanceProvider` are removed from the merged manifest (`tools:node="remove"`), so auto-init is off and no SDK provider runs before `PubkyApplication.onCreate`. All `io.sentry.*` references live in `SentryCrashReporter`; when `CRASH_REPORTING_ENABLED` is `false` or `SENTRY_DSN` is blank, `CrashReporting.start` returns immediately without loading any SDK class.
+- **What is sent (only on a release build with a DSN)**: uncaught JVM exceptions with stack traces, ANRs (5 s threshold, no raw thread dumps, no historical ANRs), release-health crash-free sessions (using Sentry's random install ID on sessions, never tied to the user's pubky), and basic app/OS/device model metadata (`environment = "production"`). Every event and breadcrumb passes through `beforeSend` and `beforeBreadcrumb` (`TelemetryScrubber`): pubky URIs, `_pubky.` homeserver hosts, compact and bare z-base-32 pubky keys, email addresses, phone numbers, invite codes (`XXXX-XXXX-XXXX` and `signup_token`/`invite` query params) and device file paths/URIs (`file://`, `content://`, `/data/...`, `/storage/...`, ...) are replaced with placeholders, and values under identifying keys (`name`, `displayName`, `email`, `phone`, `pubky`, `author`, `inviteCode`, `filePath`, ...) are redacted whole.
+- **What is not sent**: default PII (`isSendDefaultPii = false` and `dataCollection` explicitly off for user info, file paths, cookies, query params, HTTP headers/bodies and DB query data), `event.user` and `contexts.device.id` (stripped in `beforeSend`, where `DefaultAndroidEventProcessor` otherwise sets them to `Installation.id`), `isSideLoaded` and `installerStore` tags (stripped in `beforeSend`), `serverName`, `request`, dependency modules (`isSendModules = false`), root checks (`isEnableRootCheck = false`), additional/external storage context (`isCollectAdditionalContext = false`, `isCollectExternalStorageContext = false`), tracing/performance/profiling/frame metrics, screenshots, view hierarchy, session replay, Sentry logs/metrics, network/failed-request events (no `sentry-okhttp` or bytecode instrumentation), and all automatic breadcrumbs (`enableAllAutoBreadcrumbs(false)` plus `isEnableSystemEventBreadcrumbsExtras = false` and `isEnableScreenTracking = false`).
+- **Native crashes in the Rust library**: `sentry-android-ndk` is intentionally omitted (and `isEnableNdk`, `isTombstoneEnabled`, `isAttachRawTombstone` and `isMemoryLimiterEnabled` are off). `sentry-native-ndk` would add ~1.81 MB uncompressed across `arm64-v8a` and `x86_64` (`libsentry.so` + `libsentry-android.so`) and send Crashpad binary minidumps containing raw thread stack memory that Kotlin's `beforeSend` cannot scrub.
+- **Still open**: creating the Sentry project and DSN, uploading R8 mappings and native symbols with verified symbolication, and updating Play's Data Safety disclosure before beta distribution.
+
+Tests: `TelemetryScrubberTest` and `CrashReportingTest` (JVM).
 
 ## Never committed
 

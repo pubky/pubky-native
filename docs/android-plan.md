@@ -213,9 +213,7 @@ cancellation, low disk, process interruption, identical retries, cleanup and the
   too, have no milestone of their own yet (see "Still open"): browsing signed out (A5), saved drafts across devices
   (W10), share into Pubky (W11) and appearance (Q4). Language switching (Q2) is tracked as a gap on both native apps;
   the web team owns the translation catalog and the shipping locales, the native apps own the wiring.
-- Crash reporting is off by default on Android. Whether to enable release-only Sentry is decided before the beta; if
-  enabled it needs tested scrubbing equivalent to iOS, restricted R8 mappings, native symbols matched to builds,
-  explicitly authorised uploads and verified symbolication, and privacy disclosures that match what is collected.
+- Crash reporting (decided 28 December 2026): release-only Sentry in the beta, with iOS's privacy scrubbing (`app.pubky.observability`, `android/README.md` "Crash reporting"). Wired and off by default until the Sentry project and DSN exist (no DSN starts nothing and loads no SDK class; `debug`, `minified`, `benchmark` and `shrunk` never report; NDK minidumps are omitted because stack memory cannot be scrubbed). Still open: the Sentry project and DSN, restricted R8 mappings, native symbols matched to builds, explicitly authorised uploads and verified symbolication, and the store's privacy disclosure matching what is collected.
 
 Exit criteria: an audit against the current iPhone app, including deep links and privacy; TalkBack, large text, focus,
 keyboard and touch targets tested throughout; two-client synchronisation, offline conflicts, rollback and interrupted
@@ -252,7 +250,9 @@ Still open:
   then.
 - Which milestone builds the rows brought into scope on 21 December 2026 (A5, W10, W11, Q4) and the embeds decided
   for R8. They must be done or explicitly excepted by the M6 audit; none is assigned to a milestone yet.
-- Whether Android enables release-only crash reporting (decide before M6's beta).
+- Crash reporting: decided (release-only Sentry in the beta, wired and off without a DSN); waiting for the Sentry
+  project and DSN. R8 mappings, native symbols, authorised uploads, verified symbolication and the store's privacy
+  disclosure stay open.
 
 ## Delivery rules
 

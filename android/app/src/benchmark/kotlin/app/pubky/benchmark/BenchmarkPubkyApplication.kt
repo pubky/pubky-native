@@ -20,6 +20,9 @@ class BenchmarkPubkyApplication : PubkyApplication() {
         return AppContainer(syntheticHomeFeed(cacheDir, nexus))
     }
 
+    /** Benchmark builds never start crash reporting. */
+    override fun startCrashReporting() = Unit
+
     /** Starts no account. */
     override fun onLaunch() = Unit
 

@@ -7,6 +7,7 @@ import app.pubky.account.AccountGraph
 import app.pubky.account.AccountShell
 import app.pubky.account.RealAccount
 import app.pubky.attachments.AttachmentScratch
+import app.pubky.observability.CrashReporting
 import app.pubky.rustadapter.PubkyCore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,8 +51,15 @@ open class PubkyApplication : Application() {
         AccountShell(graph, checkNotNull(graph.feed))
     }
 
+    /** Starts crash reporting on release builds carrying a DSN. Overridden to a no-op by non-release applications. */
+    protected open fun startCrashReporting() {
+        CrashReporting.start(this)
+    }
+
     override fun onCreate() {
         super.onCreate()
+        // First, before anything else can fail; touches no SDK class unless this is a release build with a DSN.
+        startCrashReporting()
         // Before anything can reach the network: the Rust crate's TLS verifier needs the application context.
         PubkyCore.initialize(this)
         // Before anything can be picked: a draft's attachments do not outlive the process. Few files, so on this thread.
