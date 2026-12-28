@@ -318,7 +318,7 @@ struct PagingErrorTests {
         let olderRequests = OSAllocatedUnfairLock(initialState: 0)
         return FakeHTTPClient { request in
             // Where the page of repeats ends: at its last post, no lower than what was asked for.
-            if isKeysRequest(request) { return .http(status: 200, body: keys(lastPostScore: 2_999_991)) }
+            if isKeysRequest(request) { return .http(status: 200, body: keys(lastPostScore: 2_999_990)) }
             guard let url = request.url, url.path.hasSuffix("/v1/stream/posts") else { return NexusFixtures.responder()(request) }
             guard isOlderPageRequest(request) else { return .http(status: 200, body: first) }
             let count = olderRequests.withLock { value -> Int in
