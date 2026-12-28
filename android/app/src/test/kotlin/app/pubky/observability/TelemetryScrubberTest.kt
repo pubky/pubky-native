@@ -65,16 +65,56 @@ class TelemetryScrubberTest {
             TelemetryScrubber.scrub("callback signup_token=secretinvite123&ok=1"),
         )
         assertEquals(
-            "open ${TelemetryScrubber.PATH_REDACTED} failed",
-            TelemetryScrubber.scrub("open /data/user/0/app.pubky.mobile/no_backup/session/record failed"),
+            "open ${TelemetryScrubber.PATH_REDACTED}: ENOENT",
+            TelemetryScrubber.scrub("open /data/user/0/app.pubky.mobile/no_backup/session/record: ENOENT"),
         )
         assertEquals(
-            "uri ${TelemetryScrubber.PATH_REDACTED} unreadable",
-            TelemetryScrubber.scrub("uri content://media/external/images/media/42 unreadable"),
+            "open \"${TelemetryScrubber.PATH_REDACTED}\" failed",
+            TelemetryScrubber.scrub("open \"/storage/emulated/0/Download/Alice Smith.jpg\" failed"),
         )
         assertEquals(
-            "file ${TelemetryScrubber.PATH_REDACTED} missing",
-            TelemetryScrubber.scrub("file file:///storage/emulated/0/DCIM/photo.jpg missing"),
+            "open ${TelemetryScrubber.PATH_REDACTED}: Permission denied",
+            TelemetryScrubber.scrub("open /data/user/0/My(Private)File.jpg: Permission denied"),
+        )
+        assertEquals(
+            "read ${TelemetryScrubber.PATH_REDACTED}\nnext",
+            TelemetryScrubber.scrub("read /storage/emulated/0/Download/Alice Smith.jpg\nnext"),
+        )
+        assertEquals(
+            "uri \"${TelemetryScrubber.PATH_REDACTED}\" unreadable",
+            TelemetryScrubber.scrub("uri \"content://media/external/images/Alice Smith (1).jpg\" unreadable"),
+        )
+        assertEquals(
+            "uri ${TelemetryScrubber.PATH_REDACTED}: unreadable",
+            TelemetryScrubber.scrub("uri content://com.android.providers.downloads/My(Private)File.jpg: unreadable"),
+        )
+        assertEquals(
+            "file ${TelemetryScrubber.PATH_REDACTED}: missing",
+            TelemetryScrubber.scrub("file file:///storage/emulated/0/Download/Alice Smith.jpg: missing"),
+        )
+        assertEquals(
+            "file \"${TelemetryScrubber.PATH_REDACTED}\" missing",
+            TelemetryScrubber.scrub("file \"file:///data/user/0/My(Private)File.jpg\" missing"),
+        )
+    }
+
+    @Test
+    fun handlesOverlapBetweenInviteCodesAndPhoneNumbers() {
+        assertEquals(
+            "call ${TelemetryScrubber.PHONE_REDACTED} today",
+            TelemetryScrubber.scrub("call +44 20 7946-0958-1234 today"),
+        )
+        assertEquals(
+            "digits ${TelemetryScrubber.PHONE_REDACTED} ok",
+            TelemetryScrubber.scrub("digits 1234-5678-9012 ok"),
+        )
+        assertEquals(
+            "code ${TelemetryScrubber.INVITE_REDACTED} ok",
+            TelemetryScrubber.scrub("code TEST-9876-1234 ok"),
+        )
+        assertEquals(
+            "code ${TelemetryScrubber.INVITE_REDACTED} ok",
+            TelemetryScrubber.scrub("code 1234-9876-TEST ok"),
         )
     }
 

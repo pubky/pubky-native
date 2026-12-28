@@ -62,6 +62,7 @@ internal object SentryCrashReporter {
         options.profilesSampleRate = null
         options.profileSessionSampleRate = null
         options.anrProfilingSampleRate = null
+        options.nonFatalAnrSampleRate = null
         options.isTraceOptionsRequests = false
         options.isEnableAutoActivityLifecycleTracing = false
         options.isEnableActivityLifecycleTracingAutoFinish = false
@@ -105,10 +106,11 @@ internal object SentryCrashReporter {
         options.isMemoryLimiterEnabled = false
         options.isReportHistoricalMemoryLimiterExits = false
 
-        // Crash and ANR reporting matching iOS: uncaught exceptions + ANRs (no raw thread dumps,
-        // no historical ANRs, no debug ANRs) + release-health crash-free sessions.
+        // Crash reporting: uncaught exceptions + release-health crash-free sessions.
+        // ANRs are turned off (Google Play vitals cover them; AnrV2Integration reads 91 days of
+        // ApplicationExitInfo history and populates thread names and native mapping paths).
         options.isEnableUncaughtExceptionHandler = true
-        options.isAnrEnabled = true
+        options.isAnrEnabled = false
         options.isAnrReportInDebug = false
         options.isAttachAnrThreadDump = false
         options.isReportHistoricalAnrs = false
@@ -122,10 +124,21 @@ internal object SentryCrashReporter {
     }
 
     internal fun scrub(event: SentryEvent): SentryEvent {
-        // Strip user, installation ID, sideload/store tags, server name and HTTP request data that
-        // Android's default event processor attaches unconditionally even with sendDefaultPii off.
+        // Strip user, installation ID, app permissions/split-APK metadata, sideload/store tags,
+        // thread dumps, debug-image file paths, server name and HTTP request data that Android's
+        // default event processor or SDK integrations can attach even with sendDefaultPii off.
         event.user = null
         event.contexts.device?.id = null
+        event.contexts.app?.apply {
+            permissions = null
+            splitApks = null
+            splitNames = null
+        }
+        event.threads = null
+        event.debugMeta?.images?.forEach { image ->
+            image.codeFile = null
+            image.debugFile = null
+        }
         event.serverName = null
         event.request = null
         for (tag in strippedTags) {

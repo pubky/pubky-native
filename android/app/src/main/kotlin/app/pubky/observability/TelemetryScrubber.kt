@@ -6,9 +6,10 @@ import java.util.Locale
  * Redacts what identifies a user from text that leaves the device as diagnostics: pubky keys and URIs,
  * homeserver hosts, email addresses, phone numbers, invite codes and device file paths.
  *
- * The pubky, homeserver, email, phone and sensitive-key rules match the iPhone app's
- * `TelemetryScrubber.swift` and the web app's `sentry.constants.ts`, so the same input produces the
- * same output on every client.
+ * The pubky, homeserver, email, phone and sensitive-key rules port the iPhone app's
+ * `TelemetryScrubber.swift` and the web app's `sentry.constants.ts` for those shared patterns on
+ * ASCII inputs. Android adds invite-code and device file-path rules on top; note also that `\d` in
+ * the phone rule matches ASCII digits on the JVM and Unicode digits under Android's ICU engine.
  */
 object TelemetryScrubber {
     const val PUBKY_REDACTED = "[redacted: pubky identifier]"
@@ -22,20 +23,22 @@ object TelemetryScrubber {
 
     /**
      * Applied in order: URI forms first so a key inside one is redacted with its whole URI; then
-     * device file URIs and filesystem paths so paths carrying keys or digits are redacted whole
-     * without touching HTTP API paths such as `/v0/stream/posts`; then bare keys, emails, invite
-     * codes and phone numbers.
+     * device file URIs and filesystem paths (consuming spaces and parentheses up to a quote, line
+     * break, angle bracket or `: ` so names like `Alice Smith.jpg` or `My(Private)File.jpg` cannot
+     * leak, without touching HTTP API paths such as `/v0/stream/posts`); then bare keys, emails,
+     * invite codes (4-4-4 codes requiring at least one letter so all-digit groups go to the phone
+     * rule) and phone numbers.
      */
     private val patterns: List<Pair<Regex, String>> = listOf(
         Regex("""\bpubky://[^\s"'<>]+""", RegexOption.IGNORE_CASE) to PUBKY_REDACTED,
         Regex("""\bhttps?://_pubky\.[^\s"'<>]+""", RegexOption.IGNORE_CASE) to PUBKY_REDACTED,
         Regex("""\bpubky[$Z32]{52}(?:/[^\s"'<>]*)?""", RegexOption.IGNORE_CASE) to PUBKY_REDACTED,
-        Regex("""\b(?:file|content)://[^\s"'<>()]+""", RegexOption.IGNORE_CASE) to PATH_REDACTED,
-        Regex("""(?<![A-Za-z0-9._~:/-])/(?:data|storage|sdcard|mnt|Users|home|var|tmp|private)/[^\s"'<>()]+""") to PATH_REDACTED,
+        Regex("""\b(?:file|content)://(?:(?!:\s)[^\r\n"'<>])+""", RegexOption.IGNORE_CASE) to PATH_REDACTED,
+        Regex("""(?<![A-Za-z0-9._~:/-])/(?:data|storage|sdcard|mnt|Users|home|var|tmp|private)/(?:(?!:\s)[^\r\n"'<>])+""") to PATH_REDACTED,
         Regex("""\b[$Z32]{52}\b""", RegexOption.IGNORE_CASE) to PUBKY_REDACTED,
         Regex("""\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b""", RegexOption.IGNORE_CASE) to EMAIL_REDACTED,
         Regex("""\b(?:signup_token|signup_code|invite_code|invite)=[^\s"'<>&#]+""", RegexOption.IGNORE_CASE) to INVITE_REDACTED,
-        Regex("""(?<![A-Za-z0-9-])[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}(?![A-Za-z0-9-])""") to INVITE_REDACTED,
+        Regex("""(?<![A-Za-z0-9-])(?=[0-9-]{0,13}[A-Za-z])[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}(?![A-Za-z0-9-])""") to INVITE_REDACTED,
         Regex("""\+?\d[\d\s().-]{7,}\d""") to PHONE_REDACTED,
     )
 

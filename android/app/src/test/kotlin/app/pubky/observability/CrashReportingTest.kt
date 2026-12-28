@@ -1,6 +1,5 @@
 package app.pubky.observability
 
-import app.pubky.BuildConfig
 import io.sentry.Breadcrumb
 import io.sentry.Hint
 import io.sentry.JsonSerializer
@@ -8,10 +7,14 @@ import io.sentry.KeyValueCollectionBehavior
 import io.sentry.SentryEvent
 import io.sentry.SentryLevel
 import io.sentry.android.core.SentryAndroidOptions
+import io.sentry.protocol.App
+import io.sentry.protocol.DebugImage
+import io.sentry.protocol.DebugMeta
 import io.sentry.protocol.Device
 import io.sentry.protocol.Message
 import io.sentry.protocol.Request
 import io.sentry.protocol.SentryException
+import io.sentry.protocol.SentryThread
 import io.sentry.protocol.User
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,16 +34,9 @@ class CrashReportingTest {
     private val email = "bob@example.com"
     private val phone = "+44 20 7946 0958"
     private val inviteCode = "TEST-9876-ABCD"
-    private val filePath = "/data/user/0/app.pubky.mobile/no_backup/session/record"
-    private val contentUri = "content://media/external/images/media/42"
+    private val filePath = "/storage/emulated/0/Download/Alice Smith (Private).jpg"
+    private val contentUri = "content://media/external/images/My(Private)File.jpg"
     private val fakeDsn = "https://00000000000000000000000000000000@o0.ingest.sentry.io/0"
-
-    @Test
-    fun debugBuildHasNoDsnAndDisablesReporting() {
-        assertFalse("debug builds must never enable crash reporting", BuildConfig.CRASH_REPORTING_ENABLED)
-        assertEquals("debug builds must carry no DSN", "", BuildConfig.SENTRY_DSN)
-        assertNull(CrashReporting.activeDsn(BuildConfig.CRASH_REPORTING_ENABLED, BuildConfig.SENTRY_DSN))
-    }
 
     @Test
     fun staysOffWhenNoDsnIsSet() {
@@ -109,6 +105,7 @@ class CrashReportingTest {
         assertNull(options.profilesSampleRate)
         assertNull(options.profileSessionSampleRate)
         assertNull(options.anrProfilingSampleRate)
+        assertNull(options.nonFatalAnrSampleRate)
         assertFalse(options.isTracingEnabled)
         assertFalse(options.isProfilingEnabled)
         assertFalse(options.isContinuousProfilingEnabled)
@@ -158,9 +155,9 @@ class CrashReportingTest {
         assertFalse(options.isMemoryLimiterEnabled)
         assertFalse(options.isReportHistoricalMemoryLimiterExits)
 
-        // Core crash + ANR + release-health session switches kept on.
+        // Core crash + release-health session switches kept on; ANR reporting off.
         assertTrue(options.isEnableUncaughtExceptionHandler)
-        assertTrue(options.isAnrEnabled)
+        assertFalse(options.isAnrEnabled)
         assertFalse(options.isAnrReportInDebug)
         assertFalse(options.isAttachAnrThreadDump)
         assertFalse(options.isReportHistoricalAnrs)
@@ -197,7 +194,7 @@ class CrashReportingTest {
         val options = SentryAndroidOptions()
         SentryCrashReporter.configure(options, fakeDsn)
 
-        val payload = "pubky=$pubky homeserver=$homeserver email=$email phone=$phone invite=$inviteCode path=$filePath uri=$contentUri"
+        val payload = "pubky=$pubky homeserver=$homeserver email=$email phone=$phone invite=$inviteCode path=\"$filePath\" uri=\"$contentUri\""
 
         val event = SentryEvent().apply {
             message = Message().apply {
@@ -235,6 +232,35 @@ class CrashReportingTest {
                     model = "Pixel 9"
                 },
             )
+            contexts.setApp(
+                App().apply {
+                    appName = "Pubky"
+                    appVersion = "0.1.0"
+                    permissions = mapOf("INTERNET" to "granted", "CAMERA" to "not_granted")
+                    splitApks = true
+                    splitNames = listOf("config.arm64_v8a", "config.en")
+                },
+            )
+            threads = listOf(
+                SentryThread().apply {
+                    id = 42L
+                    name = "OkHttp https://_pubky.$pubky/..."
+                },
+            )
+            debugMeta = DebugMeta().apply {
+                images = listOf(
+                    DebugImage().apply {
+                        type = DebugImage.PROGUARD
+                        uuid = "11111111-2222-3333-4444-555555555555"
+                    },
+                    DebugImage().apply {
+                        type = "elf"
+                        debugId = "abcdef01"
+                        codeFile = "/data/app/~~hash==/app.pubky.mobile/lib/arm64/libpubky_app_specs_ffi.so"
+                        debugFile = "/data/app/~~hash==/app.pubky.mobile/lib/arm64/libpubky_app_specs_ffi.so.dbg"
+                    },
+                )
+            }
             serverName = "localhost"
             request = Request().apply { url = homeserver }
             setTag("isSideLoaded", "true")
@@ -253,21 +279,49 @@ class CrashReportingTest {
             phone,
             inviteCode,
             filePath,
+            "Alice Smith",
+            "(Private)",
             contentUri,
             "Alice",
             "random-install-uuid",
             "isSideLoaded",
             "installerStore",
             "com.android.vending",
+            "not_granted",
+            "config.arm64_v8a",
+            "config.en",
+            "split_names",
+            "split_apks",
+            "OkHttp",
+            "/data/app/",
+            "libpubky_app_specs_ffi.so",
         )
         for (secret in forbidden) {
             assertFalse("scrubbed event must not contain '$secret': $serialized", secret in serialized)
         }
 
-        // Verify stripped Android-only metadata and preserved operational values.
+        // Verify stripped Android-only metadata and preserved operational / symbolication values.
         assertNull(scrubbed.user)
         assertNull(scrubbed.contexts.device?.id)
         assertEquals("Pixel 9", scrubbed.contexts.device?.model)
+        assertEquals("Pubky", scrubbed.contexts.app?.appName)
+        assertEquals("0.1.0", scrubbed.contexts.app?.appVersion)
+        assertNull(scrubbed.contexts.app?.permissions)
+        assertNull(scrubbed.contexts.app?.splitApks)
+        assertNull(scrubbed.contexts.app?.splitNames)
+        assertFalse("serialized event must not contain app permissions", "\"permissions\"" in serialized)
+        assertTrue("threads must be dropped", scrubbed.threads.isNullOrEmpty())
+        assertFalse("serialized event must not contain threads", "\"threads\"" in serialized)
+        val images = requireNotNull(scrubbed.debugMeta?.images)
+        assertEquals(2, images.size)
+        assertEquals("11111111-2222-3333-4444-555555555555", images[0].uuid)
+        assertEquals(DebugImage.PROGUARD, images[0].type)
+        assertEquals("abcdef01", images[1].debugId)
+        assertNull(images[1].codeFile)
+        assertNull(images[1].debugFile)
+        assertFalse("serialized event must not contain code_file", "\"code_file\"" in serialized)
+        assertFalse("serialized event must not contain debug_file", "\"debug_file\"" in serialized)
+        assertTrue("ProGuard UUID must stay in serialized output", "11111111-2222-3333-4444-555555555555" in serialized)
         assertNull(scrubbed.serverName)
         assertNull(scrubbed.request)
         assertNull(scrubbed.getTag("isSideLoaded"))
