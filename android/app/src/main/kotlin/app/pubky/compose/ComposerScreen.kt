@@ -85,6 +85,7 @@ import app.pubky.ui.PubkyButton
 import app.pubky.ui.PubkyButtonSize
 import app.pubky.ui.PubkyButtonVariant
 import app.pubky.ui.TestTags
+import app.pubky.ui.keyboardOnOpening
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
@@ -373,7 +374,7 @@ internal fun ComposerTextField(model: ComposerModel, focus: FocusRequester, modi
     model.inputTransformation,
     stringResource(ComposerCopy.of(model).placeholder),
     model.isEditable,
-    modifier.focusRequester(focus).testTag(if (model.isArticle) TestTags.COMPOSER_ARTICLE_BODY else TestTags.COMPOSER_TEXT),
+    (if (model.isEditable) modifier.keyboardOnOpening() else modifier).focusRequester(focus).testTag(if (model.isArticle) TestTags.COMPOSER_ARTICLE_BODY else TestTags.COMPOSER_TEXT),
     caret = caret,
 )
 
