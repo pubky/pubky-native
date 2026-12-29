@@ -1,7 +1,6 @@
 package app.pubky.compose
 
 import android.os.Bundle
-import android.view.KeyEvent
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,6 +62,7 @@ import app.pubky.debug.SyntheticNexus
 import app.pubky.nexus.TimelinePost
 import app.pubky.ui.TestTags
 import app.pubky.ui.WithoutDeviceKeyboard
+import app.pubky.ui.pressBackIn
 import app.pubky.ui.tapInPlace
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -99,9 +99,9 @@ class ComposerScreenTest {
         node(TestTags.COMPOSER_POST).assertIsNotEnabled()
         assertSaidOnce(R.string.composer_publish_post)
         node(TestTags.COMPOSER_TEXT).performTextInput("Hello")
-        pressBack()
+        compose.pressBackIn(TestTags.COMPOSER_TEXT)
         // The first one closes the keyboard, where the device shows one.
-        if (runCatching { compose.waitUntil(2_000) { exists(TestTags.COMPOSER_KEEP_EDITING) } }.isFailure) pressBack()
+        if (runCatching { compose.waitUntil(2_000) { exists(TestTags.COMPOSER_KEEP_EDITING) } }.isFailure) compose.pressBackIn(TestTags.COMPOSER_TEXT)
         waitFor { exists(TestTags.COMPOSER_KEEP_EDITING) }
         node(TestTags.COMPOSER_KEEP_EDITING).performClick()
         waitFor { !exists(TestTags.COMPOSER_KEEP_EDITING) }
@@ -114,7 +114,7 @@ class ComposerScreenTest {
         waitFor { rig.model.isPublishing }
         node(TestTags.COMPOSER_CANCEL).assertIsNotEnabled()
         assertEquals(string(R.string.composer_publishing_post), described(TestTags.COMPOSER_POST))
-        pressBack()
+        compose.pressBackIn(TestTags.COMPOSER_TEXT)
         compose.waitForIdle()
         assertTrue(isOpen)
         assertFalse(exists(TestTags.COMPOSER_KEEP_EDITING))
@@ -634,8 +634,6 @@ class ComposerScreenTest {
     }
 
     private fun requests(): List<String> = rig.nexus.pictures.requests.let { synchronized(it) { it.toList() } }
-
-    private fun pressBack() = InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
 
     /** Without the device's keyboard when it [hasOwnInsets]: while the keyboard moves, Compose holds back the other insets. */
     private fun show(shown: ComposerRig, size: DeviceConfigurationOverride? = null, hasOwnInsets: Boolean = false, hasKeyboard: Boolean = !hasOwnInsets) {

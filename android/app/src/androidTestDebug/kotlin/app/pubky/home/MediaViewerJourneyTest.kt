@@ -3,7 +3,6 @@ package app.pubky.home
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
-import android.view.KeyEvent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +60,7 @@ import app.pubky.ui.NarrowPhoneWithLargeText
 import app.pubky.ui.TestTags
 import app.pubky.ui.assertTextsAreWhole
 import app.pubky.ui.assertTouchable
+import app.pubky.ui.pressBackIn
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -135,7 +135,7 @@ class MediaViewerJourneyTest {
         waitFor { exists(TestTags.MEDIA_VIEWER) }
         assertPosition(5, 6)
 
-        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.pressBackIn(TestTags.MEDIA_VIEWER)
         waitFor { !exists(TestTags.MEDIA_VIEWER) }
         assertTrue(exists(TestTags.SCREEN_HOME))
         assertEquals(top, card(six).getBoundsInRoot().top)

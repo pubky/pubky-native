@@ -1,6 +1,5 @@
 package app.pubky.home
 
-import android.view.KeyEvent
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
@@ -53,6 +52,7 @@ import app.pubky.nexus.FeedKind
 import app.pubky.nexus.FeedReach
 import app.pubky.nexus.FeedSort
 import app.pubky.ui.TestTags
+import app.pubky.ui.pressBackIn
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -113,7 +113,7 @@ class HomeFiltersJourneyTest {
         choose("sort", FeedSort.POPULARITY.rawValue)
         val popular = FeedFilter(reach = FeedReach.ALL, sort = FeedSort.POPULARITY)
         waitForList(popular)
-        pressBack()
+        compose.pressBackIn(TestTags.FILTER_DRAWER)
         waitFor { !exists(TestTags.FILTER_DRAWER) }
         compose.onNodeWithTag(TestTags.SCREEN_HOME).assertIsDisplayed()
 
@@ -348,9 +348,6 @@ class HomeFiltersJourneyTest {
 
     private fun firstPageRequests(): Int =
         nexus.requests.count { "v1/stream/posts?" in it.url && "&start=" !in it.url && "&skip=" !in it.url }
-
-    /** The window that has the focus gets it, as when the reader presses it. */
-    private fun pressBack() = instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
 
     private fun card(id: String) = compose.onNodeWithTag(TestTags.postCard(id))
 

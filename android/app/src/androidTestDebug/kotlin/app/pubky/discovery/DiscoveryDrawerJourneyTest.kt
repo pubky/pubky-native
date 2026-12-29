@@ -1,6 +1,5 @@
 package app.pubky.discovery
 
-import android.view.KeyEvent
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -68,6 +67,7 @@ import app.pubky.social.LocalFollows
 import app.pubky.support.LocalSupport
 import app.pubky.support.SupportTags
 import app.pubky.ui.TestTags
+import app.pubky.ui.pressBackIn
 import app.pubky.ui.tapInPlace
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
@@ -336,7 +336,7 @@ class DiscoveryDrawerJourneyTest {
         compose.onNodeWithTag(TestTags.DISCOVERY_FEEDBACK).performScrollTo().assertIsDisplayed()
 
         // Close with system back; Home is still usable.
-        pressBack()
+        compose.pressBackIn(TestTags.DISCOVERY_DRAWER)
         waitFor { !exists(TestTags.DISCOVERY_DRAWER) }
         compose.onNodeWithTag(TestTags.HOME_LIST).assertIsDisplayed()
 
@@ -530,8 +530,6 @@ class DiscoveryDrawerJourneyTest {
     private fun isFollowing(pubky: String) = compose.onNodeWithTag(TestTags.followButton(pubky)).fetchSemanticsNode().config[SemanticsProperties.Selected]
 
     private fun isEnabled(pubky: String) = SemanticsProperties.Disabled !in compose.onNodeWithTag(TestTags.followButton(pubky)).fetchSemanticsNode().config
-
-    private fun pressBack() = instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
 
     private fun exists(tag: String): Boolean = compose.onAllNodesWithTag(tag).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
 

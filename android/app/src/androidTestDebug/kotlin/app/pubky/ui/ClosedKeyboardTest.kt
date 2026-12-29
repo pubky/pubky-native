@@ -2,9 +2,7 @@ package app.pubky.ui
 
 import android.content.Intent
 import android.os.SystemClock
-import android.view.View
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -135,7 +133,7 @@ class ClosedKeyboardTest {
 
     /** As the keyboard's own key does, without a system back that would close the dialog if it came too early. Until the app has taken note. */
     private fun closeKeyboard(tag: String, closed: Composers.() -> ClosedKeyboard) {
-        onWindow(tag) { WindowCompat.getInsetsController((it.parent as DialogWindowProvider).window, it).hide(WindowInsetsCompat.Type.ime()) }
+        compose.onWindow(tag) { WindowCompat.getInsetsController((it.parent as DialogWindowProvider).window, it).hide(WindowInsetsCompat.Type.ime()) }
         waitFor("the keyboard is closed") { !isKeyboardUp(tag) && onComposers { closed().isClosed } }
     }
 
@@ -144,7 +142,7 @@ class ClosedKeyboardTest {
         var since = 0L
         waitFor("the keyboard of $tag") {
             val now = SystemClock.uptimeMillis()
-            if (!exists(tag) || !onWindow(tag) { it.hasWindowFocus() && it.onCheckIsTextEditor() } || !isKeyboardUp(tag)) since = 0L else if (since == 0L) since = now
+            if (!exists(tag) || !compose.onWindow(tag) { it.hasWindowFocus() && it.onCheckIsTextEditor() } || !isKeyboardUp(tag)) since = 0L else if (since == 0L) since = now
             since != 0L && now - since >= 1_000
         }
     }
@@ -152,11 +150,11 @@ class ClosedKeyboardTest {
     /** Neither up nor asked for: a keyboard is only asked for by a field that takes text from it, so one that is merely late fails this too. */
     private fun assertStaysClosed(tag: String) {
         waitFor("$tag has the focus") {
-            exists(tag) && onWindow(tag) { it.hasWindowFocus() } && compose.onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.Focused]
+            exists(tag) && compose.onWindow(tag) { it.hasWindowFocus() } && compose.onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.Focused]
         }
         hold(3_000) {
             assertFalse("the keyboard came", isKeyboardUp(tag))
-            assertFalse("the keyboard is asked for", onWindow(tag) { it.onCheckIsTextEditor() })
+            assertFalse("the keyboard is asked for", compose.onWindow(tag) { it.onCheckIsTextEditor() })
         }
         compose.onNodeWithTag(tag).assertIsFocused()
     }
@@ -170,13 +168,7 @@ class ClosedKeyboardTest {
         }
     }
 
-    private fun isKeyboardUp(tag: String) = onWindow(tag) { ViewCompat.getRootWindowInsets(it)?.isVisible(WindowInsetsCompat.Type.ime()) == true }
-
-    /** With the view that holds the node with [tag] in its window. */
-    private fun <T> onWindow(tag: String, read: (View) -> T): T {
-        val root = compose.onNodeWithTag(tag).fetchSemanticsNode().root as ViewRootForTest
-        return compose.runOnUiThread { read(root.view) }
-    }
+    private fun isKeyboardUp(tag: String) = compose.onWindow(tag) { ViewCompat.getRootWindowInsets(it)?.isVisible(WindowInsetsCompat.Type.ime()) == true }
 
     private fun <T> onComposers(read: Composers.() -> T): T = compose.runOnUiThread { checkNotNull(application.container.feed(application)?.composers).read() }
 
