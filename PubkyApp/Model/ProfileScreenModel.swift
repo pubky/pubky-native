@@ -86,7 +86,11 @@ final class UserListModel {
     private(set) var reachedEnd = false
     /// Set when a page failed; the list stays pageable, and the next row that asks (or the retry row) tries again.
     private(set) var pagingError: NexusError?
-    /// How many users Nexus has returned so far, repeats included: the `skip` of the next page.
+    /// Which list `users` belongs to: it changes every time the list is replaced, so a page asked for against an earlier
+    /// list can tell it has been overtaken (see `HomeTimelineModel`). The view keys its paging tasks by it: the row whose
+    /// page was dropped may still be on screen, and has to ask again.
+    private(set) var generation = 0
+    /// How many entries Nexus has returned so far, malformed and repeated ones included: the `skip` of the next page.
     private var consumed = 0
 
     private let repository: NexusRepository
@@ -112,30 +116,31 @@ final class UserListModel {
         if !force {
             switch await repository.cachedUsers(source, of: pubky, viewer: viewer) {
             case .fresh(let cached):
-                users = cached
-                consumed = cached.count
-                pagingError = nil
-                phase = .loaded
-                reachedEnd = cached.count < NexusPolicy.usersPerPage
+                replaceList(with: cached)
                 return
             case .stale(let cached):
-                users = cached
-                consumed = cached.count
-                phase = .loaded
+                replaceList(with: cached)
             case .miss:
                 phase = .loading
             }
         }
         do {
-            let page = try await repository.fetchUsers(source, of: pubky, viewer: viewer)
-            users = page
-            consumed = page.count
-            pagingError = nil
-            reachedEnd = page.count < NexusPolicy.usersPerPage
-            phase = .loaded
+            replaceList(with: try await repository.fetchUsers(source, of: pubky, viewer: viewer))
         } catch {
             if users.isEmpty { phase = .failed(error) } else { phase = .loaded }
         }
+    }
+
+    /// Every replacement of `users` starts a new generation. A page still in flight belongs to the old one: it is dropped
+    /// when it lands, and no longer holds up paging of the new list.
+    private func replaceList(with page: OffsetPage<NexusUser>) {
+        users = page.items
+        consumed = page.returned
+        reachedEnd = page.returned < NexusPolicy.usersPerPage
+        generation += 1
+        isLoadingMore = false
+        pagingError = nil
+        phase = .loaded
     }
 
     func loadMoreIfNeeded(currentItem: NexusUser) async {
@@ -153,18 +158,22 @@ final class UserListModel {
         guard !isLoadingMore, !reachedEnd, case .loaded = phase else { return }
         isLoadingMore = true
         pagingError = nil
-        defer { isLoadingMore = false }
+        let requested = generation
+        // Only the load that still owns the flag may clear it: the new list may be loading a page of its own.
+        defer { if requested == generation { isLoadingMore = false } }
         do {
             let more = try await repository.fetchMoreUsers(source, of: pubky, viewer: viewer, skip: consumed)
+            // The list was replaced since: this page, short or not, does not continue the new one.
+            guard requested == generation else { return }
             let known = Set(users.map(\.details.id))
-            users.append(contentsOf: more.filter { !known.contains($0.details.id) })
-            consumed += more.count
+            users.append(contentsOf: more.items.filter { !known.contains($0.details.id) })
+            consumed += more.returned
             // Only a short page is the end: a full one that repeats what is listed is not.
-            if more.count < NexusPolicy.usersPerPage { reachedEnd = true }
+            if more.returned < NexusPolicy.usersPerPage { reachedEnd = true }
         } catch {
             // Neither a dropped request nor a cancelled one is the end of the list: the next row that asks, or the
-            // retry row, tries again. A cancelled one is not worth showing.
-            if error != .cancelled { pagingError = error }
+            // retry row, tries again. A cancelled one is not worth showing, nor is the failure of an overtaken page.
+            if requested == generation, error != .cancelled { pagingError = error }
         }
     }
 }
@@ -216,7 +225,8 @@ final class ProfileTagsModel {
     private let repository: NexusRepository
     private let source: Source
     private let viewer: String
-    /// Tags Nexus has returned, the next page's offset (a page may repeat a label that moved up).
+    /// Entries Nexus has returned, malformed and repeated ones included (a page may repeat a label that moved up): the next
+    /// page's offset.
     private var consumed = 0
 
     init(repository: NexusRepository, pubky: String, viewer: String) {
@@ -254,7 +264,7 @@ final class ProfileTagsModel {
         pagingError = nil
         defer { isLoadingMore = false }
         do {
-            let page: [NexusTag]
+            let page: OffsetPage<NexusTag>
             let perPage: Int
             switch source {
             case .user(let pubky):
@@ -266,13 +276,13 @@ final class ProfileTagsModel {
             }
             if hasLoaded {
                 let known = Set(tags.map(\.label))
-                tags.append(contentsOf: page.filter { !known.contains($0.label) })
+                tags.append(contentsOf: page.items.filter { !known.contains($0.label) })
             } else {
-                tags = page
+                tags = page.items
                 hasLoaded = true
             }
-            consumed += page.count
-            if page.count < perPage { reachedEnd = true }
+            consumed += page.returned
+            if page.returned < perPage { reachedEnd = true }
         } catch {
             if error != .cancelled { pagingError = error }
         }

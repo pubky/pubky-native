@@ -516,3 +516,335 @@ struct PagingErrorTests {
         #expect(http.requests.filter { $0.url?.path.hasSuffix("/notifications") == true }.count == 2, "one failed ask, no loop")
     }
 }
+
+/// An entry that takes up a place in a full page and shows nothing new: one that does not decode, or the entry before it
+/// once more.
+enum FaultyEntry: CaseIterable, Sendable { case malformed, repeated }
+
+/// A list of posts or people as Nexus serves it: `perPage` entries a request, the entries at `faulty` included.
+private struct FaultyList: Sendable {
+    let prefix: String
+    let total: Int
+    var fault = FaultyEntry.malformed
+    var faulty: Set<Int> = []
+    var perPage = 10
+
+    /// The ids of the readable entries, each once, in Nexus's order.
+    var readable: [String] { (0..<total).filter { !faulty.contains($0) }.map { "\(prefix)\($0)" } }
+
+    /// Posts are a millisecond apart, newest first.
+    static func place(_ index: Int) -> Int64 { 10_000 - Int64(index) }
+
+    func post(_ index: Int) -> [String: Any] {
+        guard faulty.contains(index) else {
+            return NexusFixtures.postJSON(id: "\(prefix)\(index)", author: author, content: "\(index)", indexedAt: Self.place(index))
+        }
+        return fault == .malformed ? ["details": ["id": "\(prefix)\(index)"]] : post(index - 1)
+    }
+
+    func user(_ index: Int) -> [String: Any] {
+        guard faulty.contains(index) else { return NexusFixtures.userJSON(id: "\(prefix)\(index)", name: "\(index)") }
+        return fault == .malformed ? ["details": ["id": "\(prefix)\(index)"]] : user(index - 1)
+    }
+
+    /// The entries a request asks for, by place (`start`) or by offset (`skip`).
+    func indices(_ request: URLRequest) -> [Int] {
+        let start = queryValue(request, "start").flatMap { Int64($0) } ?? .max
+        let skip = queryValue(request, "skip").flatMap { Int($0) } ?? 0
+        return Array((0..<total).filter { Self.place($0) <= start }.dropFirst(skip).prefix(perPage))
+    }
+
+    /// Answers the streams of posts and of people; everything else (users by id, files) is the fixtures'.
+    func answer(_ request: URLRequest) -> FakeHTTPClient.Response {
+        guard let path = request.url?.path else { return .failure }
+        let indices = indices(request)
+        if isKeysRequest(request) { return .http(status: 200, body: keys(lastPostScore: indices.last.map(Self.place))) }
+        if path.hasSuffix("/v1/stream/posts") { return .http(status: 200, body: NexusFixtures.data(indices.map(post))) }
+        if path.hasSuffix("/v1/stream/users") { return .http(status: 200, body: NexusFixtures.data(indices.map(user))) }
+        return NexusFixtures.responder()(request)
+    }
+
+    func http() -> FakeHTTPClient { FakeHTTPClient { answer($0) } }
+}
+
+/// The end of a timeline, and the offset of its next page, are counted by what Nexus returned, not by what could be shown.
+@MainActor
+struct FaultyTimelinePageTests {
+    private func repository(_ http: FakeHTTPClient, cache: NexusCache = .inMemoryOnly(), bookmarkURIs: (@Sendable (String) async throws -> [String])? = nil) -> NexusRepository {
+        NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: cache, bookmarkURIs: bookmarkURIs)
+    }
+
+    private func loaded(_ repository: NexusRepository, _ filter: FeedFilter = FeedFilter(reach: .all)) async -> HomeTimelineModel {
+        let model = HomeTimelineModel(repository: repository, viewer: SDKFixtures.pubky, filter: filter)
+        await model.onAppear()
+        return model
+    }
+
+    private func pageToTheEnd(_ model: HomeTimelineModel) async {
+        for _ in 0..<10 { await model.loadMore() }
+        #expect(model.reachedEnd)
+        #expect(model.pagingError == nil)
+    }
+
+    private func shown(_ model: HomeTimelineModel) -> [String] { model.posts.map(\.details.id) }
+
+    private func firstPageRequests(_ http: FakeHTTPClient) -> Int {
+        http.requests.filter { $0.url?.path.hasSuffix("/v1/stream/posts") == true && !isOlderPageRequest($0) }.count
+    }
+
+    /// The fault is in the first page or in the second.
+    @Test(arguments: FaultyEntry.allCases, [5, 15]) func aFaultyEntryInAFullPageDoesNotEndTheList(fault: FaultyEntry, at index: Int) async {
+        let list = FaultyList(prefix: "P", total: 34, fault: fault, faulty: [index])
+        let http = list.http()
+        let model = await loaded(repository(http))
+        await pageToTheEnd(model)
+
+        #expect(shown(model) == list.readable, "every readable one, once")
+        #expect(http.requests.filter(isOlderPageRequest).compactMap { queryValue($0, "start") } == ["9990", "9980", "9970"])
+    }
+
+    @Test(arguments: FaultyEntry.allCases, [5, 15]) func aFaultyEntryCountsInThePopularityOffset(fault: FaultyEntry, at index: Int) async {
+        let list = FaultyList(prefix: "P", total: 34, fault: fault, faulty: [index])
+        let http = list.http()
+        let model = await loaded(repository(http), FeedFilter(reach: .all, sort: .popularity))
+        await pageToTheEnd(model)
+
+        #expect(shown(model) == list.readable)
+        #expect(http.requests.filter(isOlderPageRequest).compactMap { queryValue($0, "skip") } == ["10", "20", "30"])
+    }
+
+    /// Nothing of it can be listed, so no time listed says where it ends: Nexus is asked, as for a page of repeats.
+    @Test func aFullPageOfMalformedPostsIsPagedPast() async {
+        let list = FaultyList(prefix: "P", total: 34, faulty: Set(10..<20))
+        let model = await loaded(repository(list.http()))
+        await pageToTheEnd(model)
+        #expect(shown(model) == list.readable)
+    }
+
+    @Test(arguments: FaultyEntry.allCases) func theCountIsCachedWithTheFirstPage(fault: FaultyEntry) async {
+        let list = FaultyList(prefix: "P", total: 34, fault: fault, faulty: [5])
+        let http = list.http()
+        let cache = NexusCache.inMemoryOnly()
+        _ = await loaded(repository(http, cache: cache))
+        await cache.trimMemory() // a new launch: only the file is left
+
+        let model = await loaded(repository(http, cache: cache))
+        #expect(firstPageRequests(http) == 1, "the first page came from the cache")
+        await pageToTheEnd(model)
+        #expect(shown(model) == list.readable)
+    }
+
+    @Test func aCachedShortPageIsTheEnd() async {
+        let http = FaultyList(prefix: "P", total: 5).http()
+        let cache = NexusCache.inMemoryOnly()
+        _ = await loaded(repository(http, cache: cache))
+
+        let model = await loaded(repository(http, cache: cache))
+        #expect(model.reachedEnd)
+        await model.loadMore()
+        #expect(!http.requests.contains(where: isOlderPageRequest))
+    }
+
+    /// Writes the first page of `list` as builds before `TimelinePage.returned` did: the posts alone.
+    private func cacheAsAnOlderBuild(_ list: FaultyList, _ filter: FeedFilter, in cache: NexusCache) async throws {
+        let posts = try await repository(list.http()).fetchTimeline(filter, viewer: SDKFixtures.pubky, useBootstrap: false).posts
+        await cache.write(["posts": posts], key: NexusRepository.Key.timeline(filter, viewer: SDKFixtures.pubky))
+        await cache.trimMemory()
+    }
+
+    @Test(arguments: [FeedSort.recent, .popularity]) func aPageCachedByAnOlderBuildIsShownAndPages(sort: FeedSort) async throws {
+        let list = FaultyList(prefix: "P", total: 34, faulty: [5])
+        let filter = FeedFilter(reach: .all, sort: sort)
+        let cache = NexusCache.inMemoryOnly()
+        try await cacheAsAnOlderBuild(list, filter, in: cache)
+
+        let http = list.http()
+        let model = await loaded(repository(http, cache: cache), filter)
+        #expect(shown(model) == Array(list.readable.prefix(9)))
+        #expect(firstPageRequests(http) == 0, "it is a hit, not a miss")
+        #expect(!model.reachedEnd, "an unknown count is not the end")
+        await pageToTheEnd(model)
+        #expect(shown(model) == list.readable, "none skipped, none twice")
+    }
+
+    @Test func aStalePageCachedByAnOlderBuildIsShownOffline() async throws {
+        let clock = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_790_000_000))
+        let cache = NexusCache.inMemoryOnly(now: { clock.withLock { $0 } })
+        let list = FaultyList(prefix: "P", total: 34, faulty: [5])
+        try await cacheAsAnOlderBuild(list, FeedFilter(reach: .all), in: cache)
+        clock.withLock { $0 += 86_400 }
+
+        let model = await loaded(repository(FakeHTTPClient { _ in .failure }, cache: cache))
+        #expect(model.phase == .loaded)
+        #expect(shown(model) == Array(list.readable.prefix(9)))
+        #expect(!model.reachedEnd)
+    }
+
+    /// The stream lists ten ids, and the answer holds the posts of nine.
+    @Test func aPostMissingFromBootstrapDoesNotEndTheList() async {
+        let list = FaultyList(prefix: "P", total: 24, faulty: [5])
+        let bootstrap = NexusFixtures.data([
+            "users": [NexusFixtures.userJSON(id: author, name: "Satoshi")],
+            "posts": (0..<10).filter { $0 != 5 }.map(list.post),
+            "files": [],
+            "ids": ["stream": ids("P"), "influencers": [], "recommended": [], "hot_tags": []],
+            "indexed": true,
+        ] as [String: Any])
+        let http = FakeHTTPClient { request in
+            request.url?.path.contains("/v1/bootstrap/") == true ? .http(status: 200, body: bootstrap) : list.answer(request)
+        }
+        let model = await loaded(repository(http), FeedFilter(reach: .following))
+        #expect(firstPageRequests(http) == 0, "the first page came from bootstrap")
+        #expect(model.posts.count == 9)
+        await pageToTheEnd(model)
+        #expect(shown(model) == list.readable)
+    }
+
+    /// Nineteen bookmarks, of which Nexus answers the fourth twice: twenty entries, two full pages. An offset that counted
+    /// only the posts kept would leave the last one off the second page.
+    @Test func aRepeatedBookmarkDoesNotEndTheList() async {
+        let list = FaultyList(prefix: "P", total: 19)
+        let http = FakeHTTPClient { request in
+            guard request.url?.path.hasSuffix("/v1/stream/posts/by_ids") == true else { return list.answer(request) }
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let asked = Set(body?["post_ids"] as? [String] ?? [])
+            let answer = (0..<19).filter { asked.contains("\(author):P\($0)") }.flatMap { $0 == 3 ? [3, 3] : [$0] }
+            return .http(status: 200, body: NexusFixtures.data(answer.map(list.post)))
+        }
+        let uris = (0..<19).map { "pubky://\(author)/pub/social/v1/posts/P\($0)" }
+        let model = await loaded(repository(http, bookmarkURIs: { _ in uris }), FeedFilter(bookmarks: true))
+        #expect(model.posts.count == 9)
+        #expect(!model.reachedEnd)
+
+        await model.loadMore()
+        #expect(shown(model) == list.readable, "the second page is the eleventh entry to the twentieth")
+        #expect(!model.reachedEnd, "it was full")
+
+        await model.loadMore()
+        #expect(shown(model) == list.readable)
+        #expect(model.reachedEnd)
+    }
+}
+
+/// Sends each request to the client that `route` picks when it is made.
+private struct RoutedHTTPClient: HTTPClient {
+    let route: @Sendable () -> FakeHTTPClient
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) { try await route().data(for: request) }
+}
+
+/// The same for a list of people, whose page is also dropped when a refresh replaced the list while it was loading.
+@MainActor
+struct FaultyUserPageTests {
+    private func loaded(_ http: any HTTPClient, cache: NexusCache = .inMemoryOnly()) async -> UserListModel {
+        let repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: cache)
+        let model = UserListModel(repository: repository, source: .followers, pubky: author, viewer: author)
+        await model.onAppear()
+        return model
+    }
+
+    private func pageToTheEnd(_ model: UserListModel) async {
+        for _ in 0..<10 { await model.loadMore() }
+        #expect(model.reachedEnd)
+        #expect(model.pagingError == nil)
+    }
+
+    private func shown(_ model: UserListModel) -> [String] { model.users.map(\.details.id) }
+
+    /// The offsets asked for, nil for a first page.
+    private func offsets(_ http: FakeHTTPClient) -> [String?] {
+        http.requests.filter { $0.url?.path.hasSuffix("/v1/stream/users") == true }.map { queryValue($0, "skip") }
+    }
+
+    /// The fault is in the first page or in the second.
+    @Test(arguments: FaultyEntry.allCases, [5, 15]) func aFaultyEntryInAFullPageDoesNotEndTheList(fault: FaultyEntry, at index: Int) async {
+        let list = FaultyList(prefix: "u", total: 34, fault: fault, faulty: [index])
+        let http = list.http()
+        let model = await loaded(http)
+        await pageToTheEnd(model)
+
+        #expect(shown(model) == list.readable, "every readable one, once")
+        #expect(offsets(http) == [nil, "10", "20", "30"])
+    }
+
+    @Test(arguments: FaultyEntry.allCases) func theCountIsCachedWithTheFirstPage(fault: FaultyEntry) async {
+        let list = FaultyList(prefix: "u", total: 34, fault: fault, faulty: [5])
+        let http = list.http()
+        let cache = NexusCache.inMemoryOnly()
+        _ = await loaded(http, cache: cache)
+        await cache.trimMemory() // a new launch: only the file is left
+
+        let model = await loaded(http, cache: cache)
+        await pageToTheEnd(model)
+        #expect(shown(model) == list.readable)
+        #expect(offsets(http) == [nil, "10", "20", "30"], "the first page came from the cache")
+    }
+
+    /// Builds before `OffsetPage` cached the people alone.
+    @Test func aListCachedByAnOlderBuildIsReadAgainFromNexus() async throws {
+        let list = FaultyList(prefix: "u", total: 5)
+        let cache = NexusCache.inMemoryOnly()
+        let old = try JSONDecoder().decode([NexusUser].self, from: NexusFixtures.data((0..<5).map(list.user)))
+        await cache.write(old, key: NexusRepository.Key.users(.followers, of: author, viewer: author))
+        await cache.trimMemory()
+
+        let http = list.http()
+        let model = await loaded(http, cache: cache)
+        #expect(model.phase == .loaded)
+        #expect(model.users == old)
+        #expect(offsets(http) == [nil], "a miss, not an error")
+    }
+
+    /// What becomes of the page that was under way when a refresh replaced the list.
+    enum OvertakenPage: CaseIterable, Sendable { case full, short, failed }
+
+    /// The requests a test waits for never came.
+    private struct NeverAsked: Error {}
+
+    /// Waits until a page after the first was asked for, for two seconds at most.
+    private func waitForAnOlderPageRequest(_ http: FakeHTTPClient) async throws {
+        for _ in 0..<400 {
+            if offsets(http).contains(where: { $0 != nil }) { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        throw NeverAsked()
+    }
+
+    @Test(arguments: OvertakenPage.allCases) func aPageOvertakenByARefreshIsDroppedAndTheNewListPages(overtaken: OvertakenPage) async throws {
+        let oldList = FaultyList(prefix: "old", total: overtaken == .short ? 13 : 34)
+        let newList = FaultyList(prefix: "new", total: 24)
+        let old = FakeHTTPClient { request in
+            overtaken == .failed && queryValue(request, "skip") != nil ? .failure : oldList.answer(request)
+        }
+        let new = newList.http()
+        let isRefreshed = OSAllocatedUnfairLock(initialState: false)
+        let model = await loaded(RoutedHTTPClient { isRefreshed.withLock { $0 } ? new : old })
+
+        for http in [old, new] { http.hold { queryValue($0, "skip") != nil } }
+        defer { for http in [old, new] { http.releaseHeld() } }
+        let oldPage = Task { await model.loadMore() }
+        try await waitForAnOlderPageRequest(old)
+        #expect(model.isLoadingMore)
+        let generation = model.generation
+        isRefreshed.withLock { $0 = true }
+        await model.refresh()
+        #expect(shown(model) == Array(newList.readable.prefix(10)))
+        #expect(!model.isLoadingMore, "the page under way does not hold up the new list")
+        #expect(model.generation != generation, "the row on screen asks again")
+
+        let newPage = Task { await model.loadMore() }
+        try await waitForAnOlderPageRequest(new)
+        old.releaseHeld()
+        await oldPage.value
+        #expect(shown(model) == Array(newList.readable.prefix(10)), "the old page was dropped")
+        #expect(!model.reachedEnd)
+        #expect(model.pagingError == nil)
+        #expect(model.isLoadingMore, "the new list's own page is still under way")
+
+        new.releaseHeld()
+        await newPage.value
+        #expect(!model.isLoadingMore)
+        await pageToTheEnd(model)
+        #expect(shown(model) == newList.readable, "no gap")
+        #expect(offsets(new) == [nil, "10", "20"], "the old page did not move the offset")
+    }
+}
