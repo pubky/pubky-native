@@ -1846,7 +1846,7 @@ It differs from iOS in these points:
 | Right before a write the latest mark the homeserver ever answered with in this login counts. | The answer of the read before that write. | An older answer that comes late would let a later mark be written over. |
 | A 0.x mark that cannot be read is a failure, and nothing is written. | It counts as none. | An older mark could be written over it. |
 | An actor that is no pubky is not asked for. | It is. | Nexus refuses the whole request for one. |
-| Under a filter that shows nothing yet, a failed page shows its retry row, and a page that brings nothing new ends in "No notifications of this type." | The spinner stays in both cases. | It would never go. |
+| Under a filter that shows nothing yet, a failed page shows its retry row, and a full page that brings nothing new ends in "No notifications of this type." | The spinner stays in both cases. | It would never go. |
 | The badge is said with "notification" for one. | "1 new notifications". | Android's plural resources. |
 | "Profile" is said by its label while nothing is new. | "Your profile". | The bar's items are named by the label under them. |
 
