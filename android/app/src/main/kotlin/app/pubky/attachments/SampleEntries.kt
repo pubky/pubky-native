@@ -50,6 +50,7 @@ internal class SampleEntries(private val file: Mp4File) {
             "pasp" -> 8
             "clap" -> 32
             "fiel" -> 2
+            "chrm" -> 2
             "mdcv" -> 24
             "clli" -> 4
             "amve" -> 8
@@ -69,6 +70,9 @@ internal class SampleEntries(private val file: Mp4File) {
             "pasp" -> repeat(2) { if (reader.u32() !in 1..0xFFFF) damaged() }
             "clap" -> checkAperture(reader, width, height)
             "fiel" -> if (reader.u8() !in 1..2 || reader.u8() !in FIELD_ORDERS) damaged()
+            // Apple's: where the colour samples lie between those of brightness, in the top field and in the bottom one. Kept,
+            // like the colours, because the picture is drawn by it.
+            "chrm" -> repeat(2) { if (reader.u8() !in CHROMA_LOCATIONS) damaged() }
             "mdcv" -> checkDisplay(reader)
             "clli" -> checkBrightest(reader)
             "amve" -> checkSurroundings(reader)
@@ -420,6 +424,9 @@ internal class SampleEntries(private val file: Mp4File) {
 
         /** One field to a picture, or the ways two are ordered. */
         val FIELD_ORDERS = setOf(0, 1, 6, 9, 14)
+
+        /** ITU-T H.273's numbers: left, centre, top left, top, bottom left, bottom. Apple's 0xFF is DV's own, a codec that is refused. */
+        val CHROMA_LOCATIONS = 0..5
         const val MAX_LUMINANCE = 100_000_000L
 
         /** 100,000 lux in steps of 0.0001. */

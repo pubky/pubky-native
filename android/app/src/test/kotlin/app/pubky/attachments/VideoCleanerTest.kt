@@ -382,6 +382,12 @@ class VideoCleanerTest {
             "an aperture larger than the picture" to { video.entry = hevcOf(box("clap", ints(1920, 1, 1080, 1, 30, 1, 0, 1))) },
             "a pixel's shape that is text" to { video.entry = hevcOf(box("pasp", text(MARKER).copyOf(8))) },
             "fields that are text" to { video.entry = hevcOf(box("fiel", text("GP"))) },
+            "a place of the colour samples that is text" to { video.entry = hevcOf(box("chrm", text("GP"))) },
+            "a place past the last one" to { video.entry = hevcOf(box("chrm", bytes(0, 6))) },
+            "the place that only DV tapes have" to { video.entry = hevcOf(box("chrm", bytes(0xFF, 0xFF))) },
+            "a place for one field alone" to { video.entry = hevcOf(box("chrm", bytes(0))) },
+            "a place with something after it" to { video.entry = hevcOf(box("chrm", bytes(0, 0, 0))) },
+            "a place twice" to { video.entry = videoEntry("hvc1", box("hvcC", hevcConfiguration()), box("chrm", bytes(0, 0)), box("chrm", bytes(0, 0))) },
             "brightness that is text" to { video.entry = hevcOf(box("clli", text("GPS+"))) },
             "surroundings that are text" to { video.entry = hevcOf(box("amve", text("GPS+47.3"))) },
             "two movies" to { trailer = box("moov") },
@@ -405,6 +411,9 @@ class VideoCleanerTest {
             "an aperture" to box("clap", ints(1920, 1, 1080, 1, 0, 1, -8, 16)),
             "wide pixels" to box("pasp", ints(4, 3)),
             "one field" to box("fiel", bytes(1, 0)),
+            "colour samples where AVFoundation has them" to box("chrm", bytes(0, 0)),
+            "colour samples of two fields" to box("chrm", bytes(2, 4)),
+            "colour samples at the last place" to box("chrm", bytes(5, 5)),
         )
         for ((what, box) in boxes) {
             val entry = hevcOf(box)
