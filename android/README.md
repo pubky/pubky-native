@@ -966,8 +966,8 @@ states, and `PostCard` is `PostCardView`. The feed is the signed-in [real accoun
 - Paging, as iOS: the next page is asked for when the last post is on screen, by cursor (`start`, below the
   smallest `indexed_at` listed, as an edit raises the one a post reports but leaves the post in its place) or, for the
   popularity sort, by how many posts Nexus has returned so far (`skip`); a page shorter than 10 is the end and the end is final; a
-  page's length is what Nexus returned, malformed and repeated entries included (iOS counts what it kept, so one bad entry
-  in a full page ends its list); a failed page shows "Couldn't load more." with Try again and is not the end.
+  page's length is what Nexus returned, malformed and repeated entries included;
+  a failed page shows "Couldn't load more." with Try again and is not the end.
 - A full page that adds nothing new (`PagingEnd`, the same rule for every paged list): paged by time, every post of it
   may have been edited, so Nexus is asked where the page ends (`last_post_score` of `v1/stream/posts/keys`) and the next one starts
   there; when that is no lower, the same request would bring the same page, and the list ends. Paged by offset (popularity, people,
@@ -1309,8 +1309,7 @@ Where it departs from iOS:
 - A first page of tags that fails shows the error with Try again, and the spinner shows until it arrives when the user view
   has no tags; iOS says "No tags yet" in both cases.
 - A tab is at least 48 dp wide, so on a narrow phone the tabs scroll sideways.
-- iOS counts the entries it kept, so one bad entry in a full page of people or tags ends its list; it also keeps a page
-  asked for before a refresh. A lookup of taggers that failed is made again here, and not on iOS.
+- A lookup of taggers that failed is made again here, and not on iOS.
 - A web link whose host a browser would rewrite (`127.1`) has no row.
 
 Covered by `ProfileViewModelsTest`, `ProfileTabTest`, `ProfileLinksTest`, `ProfileStatusTest` and `SyntheticNexusTest` (JVM)
@@ -1846,10 +1845,8 @@ It differs from iOS in these points:
 | When as many entries share one time as a page holds, the next page starts a millisecond earlier. | It stops there. | Both ask for an older page with `start` = the oldest time and leave out what they have, so the same page would come again and again. Web asks with `start` = the oldest time - 1, which loses what shares that millisecond across a page's end. |
 | Right before a write the latest mark the homeserver ever answered with in this login counts. | The answer of the read before that write. | An older answer that comes late would let a later mark be written over. |
 | A 0.x mark that cannot be read is a failure, and nothing is written. | It counts as none. | An older mark could be written over it. |
-| Whether a page was full counts what Nexus returned. | It counts the entries kept. | One malformed entry would end the list. |
-| A page asked for before a refresh is dropped. | It is added to the new list. | As in Android's other lists. |
 | An actor that is no pubky is not asked for. | It is. | Nexus refuses the whole request for one. |
-| Under a filter that shows nothing yet, a failed page shows its retry row, and a page that brings nothing new ends in "No notifications of this type." | The spinner stays in both cases. | It would never go. |
+| Under a filter that shows nothing yet, a failed page shows its retry row, and a full page that brings nothing new ends in "No notifications of this type." | The spinner stays in both cases. | It would never go. |
 | The badge is said with "notification" for one. | "1 new notifications". | Android's plural resources. |
 | "Profile" is said by its label while nothing is new. | "Your profile". | The bar's items are named by the label under them. |
 
@@ -2608,7 +2605,7 @@ people suggested or the toolbar with "Add image", `@`, "Add article" in a new po
 - **Suggested people**: four rows at a time and never more than half of the room above the keyboard. A flagged person's picture is blurred there
   as everywhere.
 - `@` and a person chosen go back to the text from the tag field, as on iOS.
-- **The keyboard comes with the text**, in Feedback's window too (`Modifier.keyboardOnOpening`). A dialog has to tell the system so before it has the window focus, or the
+- **The keyboard comes with the text**, in Feedback's window too (`keyboardOnOpening`, a composable that returns a `KeyboardOnOpening`: the field's modifier, and whether the keyboard comes). A dialog has to tell the system so before it has the window focus, or the
   system hides the keyboard at the moment Compose shows it, and in a fast build it often won. `KeyboardOnOpeningTest` checks what the window tells, not the keyboard.
   One that the user closed stays closed when the activity is rebuilt, as by a rotation (`ClosedKeyboard`): the field has the focus, so a hardware keyboard types, but no input
   method, and so no keyboard, until it is tapped, also by TalkBack. Closed by the user means gone for half a second while the window has the focus, which a menu, a picker, a
