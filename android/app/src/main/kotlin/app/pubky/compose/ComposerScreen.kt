@@ -81,6 +81,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import app.pubky.R
 import app.pubky.home.REFLOW_FONT_SCALE
 import app.pubky.ui.Avatar
+import app.pubky.ui.KeyboardOnOpening
 import app.pubky.ui.PubkyButton
 import app.pubky.ui.PubkyButtonSize
 import app.pubky.ui.PubkyButtonVariant
@@ -374,11 +375,12 @@ internal fun ComposerTextField(model: ComposerModel, focus: FocusRequester, modi
     model.inputTransformation,
     stringResource(ComposerCopy.of(model).placeholder),
     model.isEditable,
-    (if (model.isEditable) modifier.keyboardOnOpening() else modifier).focusRequester(focus).testTag(if (model.isArticle) TestTags.COMPOSER_ARTICLE_BODY else TestTags.COMPOSER_TEXT),
+    modifier.focusRequester(focus).testTag(if (model.isArticle) TestTags.COMPOSER_ARTICLE_BODY else TestTags.COMPOSER_TEXT),
     caret = caret,
+    opening = if (model.isEditable) keyboardOnOpening(model.closedKeyboard) else null,
 )
 
-/** A field that looks like what it writes, without a frame. */
+/** A field that looks like what it writes, without a frame. [opening] is for the one that has the focus as its dialog opens. */
 @Composable
 internal fun ComposerField(
     state: TextFieldState,
@@ -389,16 +391,18 @@ internal fun ComposerField(
     style: TextStyle = TextFieldStyle,
     lines: TextFieldLineLimits = TextFieldLineLimits.Default,
     caret: CaretPlace? = null,
+    opening: KeyboardOnOpening? = null,
 ) {
+    val base = if (opening == null) modifier else modifier.then(opening.modifier)
     BasicTextField(
         state = state,
-        modifier = (caret?.run { modifier.follow(state) } ?: modifier).fillMaxWidth().semantics { contentDescription = placeholder },
+        modifier = (caret?.run { base.follow(state) } ?: base).fillMaxWidth().semantics { contentDescription = placeholder },
         onTextLayout = caret?.let { { result -> it.laidOut(result) } },
         readOnly = !isEditable,
         inputTransformation = transformation,
         textStyle = style,
         lineLimits = lines,
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, showKeyboardOnFocus = opening?.comes),
         cursorBrush = SolidColor(PubkyColors.Brand),
         decorator = { field ->
             Box {
