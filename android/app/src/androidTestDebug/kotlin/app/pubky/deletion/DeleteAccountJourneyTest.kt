@@ -1,6 +1,5 @@
 package app.pubky.deletion
 
-import android.view.KeyEvent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -45,6 +44,7 @@ import app.pubky.navigation.PubkyApp
 import app.pubky.preferences.PreferencesPolicy
 import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.ui.TestTags
+import app.pubky.ui.pressBackIn
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.MainScope
@@ -117,7 +117,7 @@ class DeleteAccountJourneyTest {
         node(DeletionTags.CONFIRM).performScrollTo().performClick()
         waitFor { writes.deleted.size == 4 }
         assertRunning()
-        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.pressBackIn(DeletionTags.SHEET)
         assertRunning()
         // TalkBack's own way to close a sheet, if it is offered at all.
         val dismissals = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss), useUnmergedTree = true).fetchSemanticsNodes()

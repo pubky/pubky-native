@@ -1,6 +1,5 @@
 package app.pubky.profile
 
-import android.view.KeyEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.InputMode
@@ -47,6 +46,7 @@ import app.pubky.nexus.NexusUserDetails
 import app.pubky.posttext.PostLink
 import app.pubky.ui.TestTags
 import app.pubky.ui.WithoutDeviceKeyboard
+import app.pubky.ui.pressBackIn
 import app.pubky.ui.tapInPlace
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.After
@@ -100,7 +100,7 @@ class ProfilePictureJourneyTest {
         waitUntilClosed()
 
         enlarge(SyntheticNexus.ADA.name)
-        pressBack()
+        compose.pressBackIn(TestTags.PROFILE_AVATAR_ENLARGED)
         waitUntilClosed()
 
         enlarge(SyntheticNexus.ADA.name)
@@ -116,7 +116,7 @@ class ProfilePictureJourneyTest {
         waitFor { compose.runOnIdle { input.inputMode } == InputMode.Keyboard }
         compose.onNodeWithTag(TestTags.PROFILE_AVATAR).performSemanticsAction(SemanticsActions.OnClick)
         waitFor { exists(TestTags.PROFILE_AVATAR_ENLARGED) }
-        pressBack()
+        compose.pressBackIn(TestTags.PROFILE_AVATAR_ENLARGED)
         waitUntilClosed()
         compose.waitForIdle()
         compose.onNodeWithTag(TestTags.PROFILE_AVATAR).assertIsFocused()
@@ -128,7 +128,7 @@ class ProfilePictureJourneyTest {
         show(SyntheticNexus.VIEWER)
         enlarge(SyntheticNexus.VIEWER.name)
         assertEquals(0, countIn(TestTags.PROFILE_AVATAR_ENLARGED, TestTags.AVATAR_PICTURE))
-        pressBack()
+        compose.pressBackIn(TestTags.PROFILE_AVATAR_ENLARGED)
         waitUntilClosed()
         open(SyntheticNexus.NAMELESS)
         enlarge(context.getString(R.string.post_unnamed))
@@ -148,7 +148,7 @@ class ProfilePictureJourneyTest {
         compose.onNodeWithTag(TestTags.PROFILE_AVATAR_ENLARGED).performClick()
         waitFor { countIn(TestTags.PROFILE_AVATAR_ENLARGED, TestTags.AVATAR_BLURRED) == 0 }
         assertEquals("shown, and still open", 1, countIn(TestTags.PROFILE_AVATAR_ENLARGED, TestTags.AVATAR_PICTURE))
-        pressBack()
+        compose.pressBackIn(TestTags.PROFILE_AVATAR_ENLARGED)
         waitUntilClosed()
         assertEquals("shown in the header too", 0, countIn(TestTags.PROFILE_AVATAR, TestTags.AVATAR_BLURRED))
     }
@@ -245,9 +245,6 @@ class ProfilePictureJourneyTest {
         waitFor { !exists(TestTags.PROFILE_AVATAR_ENLARGED) && exists(TestTags.PROFILE_AVATAR) }
         compose.waitForIdle()
     }
-
-    /** The window that has the focus gets it, as when the reader presses it. */
-    private fun pressBack() = instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
 
     private fun pictures() = compose.onAllNodesWithTag(TestTags.PROFILE_AVATAR).fetchSemanticsNodes()
 
