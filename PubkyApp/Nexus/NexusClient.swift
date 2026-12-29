@@ -86,11 +86,15 @@ struct NexusClient: Sendable {
 /// failing the whole response. One malformed post, user or file record must not blank a page.
 struct LossyArray<Element: Decodable & Sendable>: Decodable, Sendable {
     let elements: [Element]
+    /// How many entries the array held, the dropped ones included: whether a page was full is judged by this.
+    let received: Int
 
     init(from decoder: any Decoder) throws {
         var container = try decoder.unkeyedContainer()
         var elements: [Element] = []
+        var received = 0
         while !container.isAtEnd {
+            received += 1
             if let element = try? container.decode(Element.self) {
                 elements.append(element)
             } else {
@@ -98,6 +102,7 @@ struct LossyArray<Element: Decodable & Sendable>: Decodable, Sendable {
             }
         }
         self.elements = elements
+        self.received = received
     }
 
     /// Consumes one arbitrary JSON value so the container advances past a bad element.

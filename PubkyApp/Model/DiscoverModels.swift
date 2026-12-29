@@ -368,6 +368,10 @@ final class NotificationsModel {
     private(set) var highlightSince: NexusTimestamp?
     /// `nil` shows every type (web "Show All").
     var typeFilter: String?
+    /// Which list `items` belongs to: it changes every time the list is replaced, so a page asked for against an
+    /// earlier list can tell it has been overtaken (see `HomeTimelineModel`). The view keys its paging tasks by it: the
+    /// row whose page was dropped may still be on screen, and has to ask again.
+    private(set) var generation = 0
 
     private let repository: NexusRepository
     let pubky: String
@@ -443,27 +447,32 @@ final class NotificationsModel {
         if !force {
             switch await repository.cachedNotifications(pubky) {
             case .fresh(let cached):
-                items = cached
-                phase = .loaded
-                reachedEnd = cached.count < NexusPolicy.notificationsPerPage
+                replaceList(with: cached)
                 await loadActors()
                 return
             case .stale(let cached):
-                items = cached
-                phase = .loaded
+                replaceList(with: cached)
             case .miss:
                 phase = .loading
             }
         }
         do {
-            items = try await repository.fetchNotifications(pubky)
-            pagingError = nil
-            reachedEnd = items.count < NexusPolicy.notificationsPerPage
-            phase = .loaded
+            replaceList(with: try await repository.fetchNotifications(pubky))
             await loadActors()
         } catch {
             if items.isEmpty { phase = .failed(error) } else { phase = .loaded }
         }
+    }
+
+    /// Every replacement of `items` starts a new generation. A page still in flight belongs to the old one: it is
+    /// dropped when it lands, and no longer holds up paging of the new list.
+    private func replaceList(with page: NotificationsPage) {
+        items = page.items
+        reachedEnd = page.isLast
+        generation += 1
+        isLoadingMore = false
+        pagingError = nil
+        phase = .loaded
     }
 
     /// The last row the type filter shows. Paging is asked for from it: `items.last` may be hidden.
@@ -500,27 +509,32 @@ final class NotificationsModel {
             guard !isLoadingMore, !reachedEnd, case .loaded = phase, let oldest = items.last?.timestamp else { return }
             isLoadingMore = true
             pagingError = nil
-            let grew = await Task { await self.fetchPage(from: oldest) }.value
-            guard grew else { return }
+            let requested = generation
+            let grew = await Task { await self.fetchPage(from: oldest, requested: requested) }.value
+            // The page may have landed and a refresh replaced the list since, while its actors loaded: the view's tasks page the new one.
+            guard grew, requested == generation else { return }
         } while typeFilter != nil && visible.count == shown && !reachedEnd && !Task.isCancelled
     }
 
     /// Whether the list grew. Asks from the oldest one's own time: others of that millisecond may not have fitted on the
-    /// page before. What is listed already comes again and is dropped.
-    private func fetchPage(from oldest: NexusTimestamp) async -> Bool {
-        defer { isLoadingMore = false }
+    /// page before. What is listed already comes again and is dropped. So is the whole page, or its failure, when the
+    /// list was replaced since `requested`: it does not continue the new one.
+    private func fetchPage(from oldest: NexusTimestamp, requested: Int) async -> Bool {
+        // Only the load that still owns the flag may clear it: the new list may be loading a page of its own.
+        defer { if requested == generation { isLoadingMore = false } }
         do {
             let more = try await repository.fetchNotifications(pubky, start: oldest)
+            guard requested == generation else { return false }
             let known = Set(items.map(\.id))
-            let fresh = more.filter { !known.contains($0.id) }
+            let fresh = more.items.filter { !known.contains($0.id) }
             items.append(contentsOf: fresh)
-            // Only a short page is the end: a full one that repeats what is listed is not (it just adds nothing).
-            if more.count < NexusPolicy.notificationsPerPage { reachedEnd = true }
+            // A full page that repeats what is listed is not the end (it just adds nothing).
+            if more.isLast { reachedEnd = true }
             await loadActors()
             return !fresh.isEmpty
         } catch {
             // A dropped request is not the end of the stream, and a cancelled one is not worth showing.
-            if error != .cancelled { pagingError = error }
+            if requested == generation, error != .cancelled { pagingError = error }
             return false
         }
     }

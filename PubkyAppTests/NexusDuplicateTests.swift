@@ -135,7 +135,7 @@ struct NexusDuplicateResponseTests {
         }
         let body = NexusFixtures.data([tag("P1"), tag("P2"), tag("P1")])
         let (repository, _) = makeRepository { url, _ in url.path.hasSuffix("/notifications") ? body : nil }
-        let items = try await repository.fetchNotifications(viewer)
+        let items = try await repository.fetchNotifications(viewer).items
         #expect(items.count == 2, "the repeated notification is dropped; two posts tagged in the same millisecond both stay")
         #expect(Set(items.map(\.id)).count == 2)
     }
