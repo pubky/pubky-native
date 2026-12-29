@@ -292,8 +292,7 @@ class ProtectionsJourneyTest {
 
     private fun avatarCount(tag: String): Int = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().size
 
-    /** Under the list's own lock: requests are added from other threads. */
-    private fun pictureRequests(): List<String> = synchronized(nexus.pictures.requests) { nexus.pictures.requests.toList() }
+    private fun pictureRequests(): List<String> = nexus.pictures.requests.toList()
 
     private fun exists(tag: String): Boolean = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
 

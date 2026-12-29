@@ -42,6 +42,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * What is written over the synthetic feed goes here: through the app's own [PostWriteService] and [SocialWriteService], and in place of a homeserver a map in this
@@ -92,10 +93,10 @@ class ScriptedWrites(
     val support = ScriptedSupport(latencyMillis)
 
     /** Each file asked to be stored, in order, whatever came of it: address and text, which a file has none of. */
-    val sent: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
+    val sent: MutableList<Pair<String, String>> = CopyOnWriteArrayList()
 
     /** The address of each file asked to be deleted, in order, whatever came of it. */
-    val deleted: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    val deleted: MutableList<String> = CopyOnWriteArrayList()
 
     /** For tests: sees each file as it is uploaded. */
     @Volatile var onUpload: (url: String, file: File) -> Unit = { _, _ -> }

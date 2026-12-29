@@ -41,6 +41,7 @@ import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -254,8 +255,8 @@ class SyntheticNexus(
     /** The attachments of the post [compositeId], in order. */
     fun filesOf(compositeId: String): List<SyntheticFile> = find(compositeId)?.details?.attachments.orEmpty().map(files::getValue)
 
-    /** Every request answered, in order. Read it under its own lock: requests are added from other threads. */
-    val requests: MutableList<NexusHttpRequest> = java.util.Collections.synchronizedList(mutableListOf())
+    /** Every request answered, in order. Safe to iterate while other threads add to it. */
+    val requests: MutableList<NexusHttpRequest> = CopyOnWriteArrayList()
 
     /** Without a network: every request fails, those for pictures, videos and audio files too, and none is counted as answered. */
     var isOffline: Boolean

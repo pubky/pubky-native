@@ -9,18 +9,18 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.IOException
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Stands in for the web app's proxy and for the hosts of the pictures it names, behind the app's own clients ([LinkPreviewHttp]), so no connection is
  * ever opened: [PAGE] has a title and a picture, [PICTURE] is a picture, and nothing is known of any other link.
  */
 class SyntheticLinks(private val latencyMillis: Long, private val isOffline: () -> Boolean) {
-    /** The links the proxy was asked about, in order. Read it under its own lock. */
-    val requests: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    /** The links the proxy was asked about, in order. Safe to iterate while other threads add to it. */
+    val requests: MutableList<String> = CopyOnWriteArrayList()
 
     /** The addresses of the pictures asked for, likewise. */
-    val pictureRequests: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    val pictureRequests: MutableList<String> = CopyOnWriteArrayList()
 
     val source = LinkPreviewSource(proxy = LinkPreviewHttp.proxy().answeredBy(::describe), pictures = LinkPreviewHttp.pictures().answeredBy(::picture))
 

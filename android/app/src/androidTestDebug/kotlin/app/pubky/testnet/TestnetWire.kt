@@ -7,7 +7,7 @@ import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.RustGrantClient
 import app.pubky.rustadapter.SignInRequest
 import java.io.File
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The crate's client, with every write of its sessions noted before it is sent, and each answer in the test's hands before the app has it.
@@ -20,13 +20,13 @@ class TestnetWire(private val client: GrantClient = RustGrantClient()) : GrantCl
     }
 
     /** In the order they were sent, by whichever login. */
-    val writes: MutableList<Write> = Collections.synchronizedList(mutableListOf())
+    val writes: MutableList<Write> = CopyOnWriteArrayList()
 
     /** The versions of posts sent so far. */
-    val posts: List<Write> get() = synchronized(writes) { writes.filter { it.text != null && "/posts/" in it.url } }
+    val posts: List<Write> get() = writes.filter { it.text != null && "/posts/" in it.url }
 
     /** The files sent so far. */
-    val files: List<Write> get() = synchronized(writes) { writes.filter { it.isFile } }
+    val files: List<Write> get() = writes.filter { it.isFile }
 
     /**
      * The homeserver is made to refuse every post, for good: the same bytes go to a path the app's grant does not cover, and the app gets the
