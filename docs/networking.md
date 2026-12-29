@@ -8,8 +8,8 @@ are the crate tests of stage N0 of the native networking plan. No behaviour of t
 pubky-testnet 0.20.0's DHT, PKARR relay, HTTP relay and homeserver, all on loopback. The "domain" is `localhost`, served
 over HTTPS under a test CA. None of the crate tests ran on a phone, on Wi-Fi or mobile data, or against the public DHT,
 public relays or a real homeserver, and timings from loopback say nothing about real networks and are not recorded as
-results. The only results from the real network are the runs of the debug screen, on a simulator and on an iPhone, and a
-CPU measurement on that iPhone, all recorded under "Network diagnostics screen" below.
+results. The only results from the real network are the runs of the debug screen, on a simulator and on an iPhone, and
+CPU measurements on that iPhone, all recorded under "Network diagnostics screen" below.
 
 The tests are in `rust/pubky-app-specs-ffi/src/auth/testnet/networking.rs` and, for the route report and the discovery
 probes, `networking/route_report.rs`, in the `auth::testnet::` set that the `rust-linux` CI job runs on one thread with
@@ -235,9 +235,9 @@ Every run found both endpoints, from each source: `direct 34.65.156.171 port 628
 the client's PKARR cache. An earlier cold run in another process (00:57) also found the record from both sources (relays
 3074 ms); its other values were not captured.
 
-**On an iPhone, 22 and 23 December 2026 (UTC).** iPhone 15 Pro, Debug builds from before the app turned the DHT off
-("Discovery policy" below), so the app's own client asked the DHT and the relays. iOS 27.2.1 on 22 December, 27.3.1 on
-23 December.
+**On an iPhone, 22 and 23 December 2026 (UTC).** iPhone 15 Pro, Debug builds. All but the last table are from
+before the app turned the DHT off ("Discovery policy" below), so the app's own client asked the DHT and the relays. iOS
+27.2.1 on 22 December, 27.3.1 on 23 December.
 
 The screen's runs. "Route" is (a), on the app's own client; the other two are the separate probes:
 
@@ -265,15 +265,26 @@ used a full core each. In that process this had not ended about 5 minutes after 
 it. About 30 % of each thread's time was in `recvfrom`, which fits a UDP socket that iOS closed and the DHT library
 (mainline 8.0.1) never replaces.
 
+CPU with relays only, the same iPhone later on 23 December (Debug build of `main` at `9f7cae9`, Time Profiler over USB, the
+diagnostics screen not run, one process throughout):
+
+| State | Process CPU, % of one core | Threads with "Dht" in their name |
+|---|---|---|
+| Fresh start, 21:29 | 0.04 | none |
+| Just back from about 16 min in the background, phone locked, 21:48 | under 0.01 (1 ms in 31.32 s) | none |
+| About 2.5 min later, 21:51 | 0.01 (2 ms in 31.26 s) | none |
+
+With relays only, the app did not use a full core after the background period. This is one run on one phone.
+
 What this does not show:
 
 - The socket's error was not seen, so that cause is likely, not proven.
 - Which thread belongs to which client. One is probably the app's own client and the other the DHT probe, so normal use,
   without the screen, probably cost one core. That was not measured.
-- Release builds, background periods shorter than about 12 minutes, and whether the DHT node recovers later than about
-  5 minutes.
+- Release builds (also with relays only), background periods shorter than about 12 minutes, and whether the DHT node
+  recovers later than about 5 minutes.
 - Why the DHT did not answer on the public Wi-Fi: it is one run, and its state (fresh or not) was not recorded.
-- The app with relays only on a phone after a background period.
+- With relays only: a lookup after the background period (none was run), any other phone, and a second run.
 
 ## What would need code in this repository
 
@@ -428,8 +439,8 @@ keeps the client the build made.
 - A replacement takes effect for calls that start afterwards, not for anything that holds the old client (above). The
   old client, with its DHT socket, lives until the last holder lets go of it.
 - The results below come from the local testnet only: none of these tests ran on a phone or against the public DHT, the
-  default relays or a real homeserver. The runs on a phone are under "On an iPhone" above, and none of them had this policy
-  set to relays only.
+  default relays or a real homeserver. The runs on a phone are under "On an iPhone" above. Only the last CPU measurement
+  there had this policy set to relays only, and it ran no lookup after the background period.
 
 What the tests show. Unit tests in `network.rs` (the ordinary set), with no client built and no network: the checks, how
 each mode changes the SDK's builder, and the slot's rules, on a slot of stand-in clients. Two more, for Android's relay
