@@ -1,13 +1,11 @@
 package app.pubky.ui
 
 import android.view.WindowManager.LayoutParams
-import android.view.inspector.WindowInspector
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.AppContainer
 import app.pubky.compose.Composer
@@ -34,7 +32,6 @@ import java.util.UUID
  * whenever the app is slow enough. No keyboard opens here.
  */
 @RunWith(AndroidJUnit4::class)
-@SdkSuppress(minSdkVersion = 29)
 class KeyboardOnOpeningTest {
     @get:Rule
     val compose = createComposeRule()
@@ -66,24 +63,28 @@ class KeyboardOnOpeningTest {
     @OptIn(ExperimentalComposeUiApi::class)
     private fun assertReadyForTheFocus(dialog: @Composable () -> Unit) {
         val focusedAsItAsked = mutableListOf<Boolean>()
+        var modeAtFocus: Int? = null
         compose.setContent {
             rig.Around {
                 InterceptPlatformTextInput(
-                    interceptor = { _, _ ->
-                        focusedAsItAsked += newestWindow().hasWindowFocus()
+                    interceptor = { _, session ->
+                        val view = session.view
+                        if (focusedAsItAsked.isEmpty()) {
+                            // The system reads the mode right after these listeners, and this one comes after the modifier's own.
+                            view.viewTreeObserver.addOnWindowFocusChangeListener { isFocused ->
+                                if (isFocused && modeAtFocus == null) modeAtFocus = (view.rootView.layoutParams as LayoutParams).softInputMode
+                            }
+                        }
+                        focusedAsItAsked += view.hasWindowFocus()
                         awaitCancellation()
                     },
                     content = dialog,
                 )
             }
         }
-        compose.waitUntil("the dialog has the window focus and its field takes text", 10_000) {
-            compose.runOnUiThread { newestWindow().hasWindowFocus() } && true in focusedAsItAsked
-        }
+        compose.waitUntil("the dialog has the window focus and its field takes text", 10_000) { compose.runOnUiThread { true in focusedAsItAsked } }
         assertFalse("something takes text before that", focusedAsItAsked.first())
-        val mode = compose.runOnUiThread { (newestWindow().layoutParams as LayoutParams).softInputMode }
+        val mode = checkNotNull(modeAtFocus) { "the window got the focus" }
         assertEquals("the keyboard stays as it is", LayoutParams.SOFT_INPUT_STATE_UNCHANGED, mode and LayoutParams.SOFT_INPUT_MASK_STATE)
     }
-
-    private fun newestWindow() = WindowInspector.getGlobalWindowViews().last()
 }

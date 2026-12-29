@@ -24,6 +24,7 @@ import app.pubky.posttext.ArticleContent
 import app.pubky.posttext.PostLink
 import app.pubky.posttext.PostTextCache
 import app.pubky.social.TagTarget
+import app.pubky.ui.ClosedKeyboard
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -97,6 +98,8 @@ class ComposerModel(
 
     /** For the field of [textField]. */
     val inputTransformation get() = text.inputTransformation
+
+    internal val closedKeyboard = ClosedKeyboard()
 
     val mentions = MentionSearch(reader, scope)
 

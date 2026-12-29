@@ -2610,6 +2610,11 @@ people suggested or the toolbar with "Add image", `@`, "Add article" in a new po
 - `@` and a person chosen go back to the text from the tag field, as on iOS.
 - **The keyboard comes with the text**, in Feedback's window too (`Modifier.keyboardOnOpening`). A dialog has to tell the system so before it has the window focus, or the
   system hides the keyboard at the moment Compose shows it, and in a fast build it often won. `KeyboardOnOpeningTest` checks what the window tells, not the keyboard.
+  One that the user closed stays closed when the activity is rebuilt, as by a rotation (`ClosedKeyboard`): the field has the focus, so a hardware keyboard types, but no input
+  method, and so no keyboard, until it is tapped, also by TalkBack. Closed by the user means gone for half a second while the window has the focus, which a menu, a picker, a
+  question or another app takes from it. It is kept beside the text, in memory only, so a draft that a new process opens has the keyboard. **Known limits:** a rotation within that
+  half second brings the keyboard back, and until that tap a hardware keyboard types without an input method, so without its suggestions, Japanese or Chinese.
+  `ClosedKeyboardTest` checks it with the device's own keyboard.
 - What a tag cannot hold is never part of it, and leaves the field once the keyboard no longer composes it. Done adds the tag and goes back
   to the text; with the field empty it only goes back.
 

@@ -188,14 +188,14 @@ internal fun MessageFrame(
             if (!isLarge) counter?.invoke()
         }
         if (isLarge) counter?.invoke()
-        val opening = if (focus == null || form.isSubmitting) Modifier else Modifier.keyboardOnOpening()
         ComposerField(
             form.text.field,
             form.text.inputTransformation,
             stringResource(placeholder),
             isEditable = !form.isSubmitting,
-            modifier = (if (focus == null) opening else opening.focusRequester(focus)).testTag(fieldTag),
+            modifier = (if (focus == null) Modifier else Modifier.focusRequester(focus)).testTag(fieldTag),
             lines = lines,
+            opening = if (focus == null || form.isSubmitting) null else keyboardOnOpening(form.closedKeyboard),
         )
         below()
     }

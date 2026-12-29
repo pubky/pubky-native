@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import app.pubky.compose.ComposeRules
 import app.pubky.compose.LimitedText
 import app.pubky.nexus.NexusUserDetails
+import app.pubky.ui.ClosedKeyboard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -60,6 +61,8 @@ class SupportForm(
 ) {
     /** Counts UTF-16 units as web's field does. */
     val text = LimitedText("") { MAX_LENGTH }
+
+    internal val closedKeyboard = ClosedKeyboard()
 
     var isSubmitting by mutableStateOf(false)
         private set
