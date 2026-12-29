@@ -327,8 +327,7 @@ class EnvelopeJourneyTest {
     private fun inside(tag: String, place: String): Int =
         compose.onAllNodes(hasTestTag(tag) and hasAnyAncestor(hasTestTag(place)), useUnmergedTree = true).fetchSemanticsNodes().size
 
-    /** Under the list's own lock: requests are added from other threads. */
-    private fun pictureRequests(): List<String> = synchronized(nexus.pictures.requests) { nexus.pictures.requests.toList() }
+    private fun pictureRequests(): List<String> = nexus.pictures.requests.toList()
 
     /** Also what is no accessibility item of its own. */
     private fun isDrawn(tag: String): Boolean = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()

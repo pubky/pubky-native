@@ -14,6 +14,7 @@ import java.io.DataOutputStream
 import java.io.IOException
 import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.zip.CRC32
@@ -87,8 +88,8 @@ class SyntheticFile(
  * picture client ([PictureHttp.client]) with an answer in front of the network, so no connection is ever opened.
  */
 class SyntheticPictures(private val latencyMillis: Long, private val pictureAt: (path: String) -> SyntheticPicture?) {
-    /** The path of every picture asked for, in order. Read it under its own lock. */
-    val requests: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    /** The path of every picture asked for, in order. Safe to iterate while other threads add to it. */
+    val requests: MutableList<String> = CopyOnWriteArrayList()
 
     /** While set, slow pictures wait for it. */
     @Volatile

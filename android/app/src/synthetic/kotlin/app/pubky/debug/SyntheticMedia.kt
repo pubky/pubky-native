@@ -23,7 +23,7 @@ class SyntheticMedia(
     /** The extension of the file at a path of the CDN; null when there is none. */
     private val extensionAt: (path: String) -> String?,
 ) {
-    /** The path of every file asked for, in order. Read it under its own lock. */
+    /** The path of every file asked for, in order. Read it under its own lock, which tests also hold to keep every file waiting. */
     val requests: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
     /** Paths answered with 503 for as long as they are here. */
